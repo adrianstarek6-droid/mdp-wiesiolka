@@ -1336,6 +1336,7 @@ table td,table th{border-bottom-color:rgba(190,205,220,.12)}
 @media(max-width:350px){.selection-table-head,.selection-rank-row{grid-template-columns:19px minmax(0,1.3fr) repeat(3,minmax(0,.8fr));gap:3px;padding-left:5px;padding-right:5px}.selection-time{font-size:8px}.selection-athlete>b{font-size:9px}.selection-table-head{font-size:6px}}
 @media(min-width:620px){.selection-race{max-width:100%}.selection-table-head,.selection-rank-row{grid-template-columns:30px minmax(0,2fr) repeat(3,minmax(100px,.8fr));padding:10px 13px}.selection-time{font-size:13px}.selection-athlete>b{font-size:13px}.selection-table-head{font-size:9px}}
 </style>
+<style id="login-role-tabs-fix">.role-tabs{position:relative;z-index:20;pointer-events:auto}.role-tab{position:relative;z-index:21;pointer-events:auto;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent}.role-tab:focus-visible{outline:2px solid #e51b23;outline-offset:2px}</style>
 </head>
 
 <body>
@@ -1348,9 +1349,9 @@ table td,table th{border-bottom-color:rgba(190,205,220,.12)}
     <div class="login-intro"><span class="login-overline">MŁODZIEŻOWA DRUŻYNA POŻARNICZA</span><h1>Witaj w <em>naszej</em><br> drużynie.</h1><p>Zaloguj się, aby być na bieżąco z życiem MDP Wiesiółka.</p></div>
 
     <div class="role-tabs">
-      <button type="button" class="role-tab active" data-role="member">Członek</button>
-      <button type="button" class="role-tab" data-role="guardian">Opiekun</button>
-      <button type="button" class="role-tab" data-role="admin">Admin</button>
+      <button type="button" class="role-tab active" data-role="member" aria-pressed="true" onclick="selectLoginRole('member')">Członek</button>
+      <button type="button" class="role-tab" data-role="guardian" aria-pressed="false" onclick="selectLoginRole('guardian')">Opiekun</button>
+      <button type="button" class="role-tab" data-role="admin" aria-pressed="false" onclick="selectLoginRole('admin')">Admin</button>
     </div>
 
     <form id="loginForm">
@@ -2285,6 +2286,18 @@ function loadNewspaperGroups(){
 }
 
 let selectedLoginRole = "member";
+
+function selectLoginRole(role){
+  if(!["member","guardian","admin"].includes(role))return;
+  selectedLoginRole=role;
+  document.querySelectorAll(".role-tab").forEach(btn=>{
+    const active=btn.dataset.role===role;
+    btn.classList.toggle("active",active);
+    btn.setAttribute("aria-pressed",active?"true":"false");
+  });
+  const fields=$("memberFields");
+  if(fields)fields.style.display=role==="member"?"grid":"none";
+}
 
 const $ = id => document.getElementById(id);
 
@@ -4441,12 +4454,7 @@ async function login(role,code,firstName,lastName){
 }
 
 document.querySelectorAll(".role-tab").forEach(btn=>{
-  btn.addEventListener("click",()=>{
-    document.querySelectorAll(".role-tab").forEach(b=>b.classList.remove("active"));
-    btn.classList.add("active");
-    selectedLoginRole=btn.dataset.role;
-    $("memberFields").style.display=selectedLoginRole==="member"?"grid":"none";
-  });
+  btn.addEventListener("click",()=>selectLoginRole(btn.dataset.role));
 });
 
 $('quizForm').addEventListener('submit',async e=>{
