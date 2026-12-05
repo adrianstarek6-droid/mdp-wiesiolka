@@ -1300,6 +1300,9 @@ table td,table th{border-bottom-color:rgba(190,205,220,.12)}
 }
 </style>
 
+<style>
+.selection-board{margin-top:18px}.selection-hero{padding:18px;border:1px solid #5b252b;border-radius:20px;background:radial-gradient(circle at 100% 0,rgba(215,25,32,.24),transparent 48%),linear-gradient(135deg,#1b1114,#101419 72%);margin-bottom:14px}.selection-hero .eyebrow{color:#ff6269;font-size:10px;font-weight:900;letter-spacing:1.6px}.selection-hero h2{margin:7px 0 5px;font-size:22px}.selection-hero p{margin:0;color:#aeb5bc;font-size:12px;line-height:1.5}.selection-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:13px 0}.selection-summary>div{padding:11px 7px;border:1px solid #303943;border-radius:13px;background:#0d1115;text-align:center}.selection-summary b{display:block;font-size:20px}.selection-summary span{display:block;margin-top:3px;color:#8f99a3;font-size:9px;text-transform:uppercase;letter-spacing:.7px}.selection-group{margin:18px 0}.selection-group-head{display:flex;align-items:center;justify-content:space-between;margin:0 2px 10px}.selection-group-head h3{margin:0;font-size:16px}.selection-group-head span{font-size:10px;color:#aab2ba;background:#1a2026;border:1px solid #333d47;border-radius:999px;padding:5px 8px}.selection-person{margin:0 0 11px;padding:14px;border:1px solid #303943;border-radius:17px;background:linear-gradient(145deg,#191f25,#101419)}.selection-person-head{display:flex;justify-content:space-between;gap:9px;margin-bottom:12px}.selection-person-name{font-size:15px;font-weight:850}.selection-person-count{padding:5px 8px;border-radius:999px;background:#251316;border:1px solid #5b252b;color:#ff9ba0;font-size:10px}.selection-exercise{padding:11px 0;border-top:1px solid #2b333c}.selection-exercise-title{font-size:12px;font-weight:800;margin-bottom:8px}.selection-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.selection-metric{padding:9px 5px;border-radius:11px;background:#0d1115;border:1px solid #29313a;text-align:center;min-width:0}.selection-metric.best{background:#251317;border-color:#713039}.selection-metric b{display:block;font-size:clamp(13px,3.8vw,17px);white-space:nowrap;font-variant-numeric:tabular-nums}.selection-metric span{display:block;margin-top:4px;color:#8d98a2;font-size:9px;text-transform:uppercase}.selection-attempts{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.selection-attempt{padding:5px 7px;border:1px solid #303943;border-radius:8px;background:#11161a;color:#c5cbd1;font-size:10px;font-variant-numeric:tabular-nums}.selection-attempt.invalid{opacity:.55;text-decoration:line-through;border-color:#6a3035}.selection-attempt-note{margin-top:6px;color:#7f8993;font-size:10px}.selection-empty{padding:16px;border:1px dashed #3b444e;border-radius:14px;color:#87919b;font-size:12px;text-align:center}@media(min-width:620px){.selection-people-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.selection-person{margin:0}.selection-hero{padding:22px}}@media(max-width:360px){.selection-person{padding:11px}.selection-metric{padding:8px 3px}.selection-metric span{font-size:8px}}
+</style>
 </head>
 
 <body>
@@ -1446,6 +1449,7 @@ table td,table th{border-bottom-color:rgba(190,205,220,.12)}
       <div id="timingAnalysisControls" class="field" style="margin:12px 0"><label for="timingAnalysisFilter">Wybierz konkurencję / ćwiczenie</label><select id="timingAnalysisFilter" onchange="renderTimingResults()"><option value="">Wszystkie ćwiczenia</option></select></div>
       <div id="timingStats" class="stats-grid"><div class="muted">Ładowanie wyników…</div></div>
       <div id="timingHistory" style="margin-top:12px"></div>
+      <div id="selectionBoard" class="selection-board hidden" style="margin-top:18px"></div>
       <div id="guardianCompetitionAnalysis" class="card hidden" style="margin-top:14px;border-color:#713036"><div class="section-title"><h3>🏆 Pełna analiza zawodnika</h3><small>Wszystkie biegi i próby</small></div><p class="muted">Wybierz członka MDP. Zobaczysz wszystkie jego zapisane biegi i konkurencje, porównanie prób, błędy, międzyczasy oraz wskazówki treningowe.</p><div class="field"><label for="guardianAnalysisMember">Zawodnik</label><select id="guardianAnalysisMember" onchange="renderGuardianCompetitionAnalysis()"><option value="">Wybierz członka</option></select></div><div id="guardianAnalysisOutput"><div class="empty">Wybierz zawodnika, aby zobaczyć pełną analizę.</div></div></div>
     </div>
   </section>
@@ -2178,6 +2182,7 @@ ul. Przykładowa 2"></textarea></div>
       <form id="memberForm" style="margin-bottom:16px">
         <div class="field"><label>Imię</label><input id="memberFirstName" required placeholder="Np. Jan"></div>
         <div class="field"><label>Nazwisko</label><input id="memberLastName" required placeholder="Np. Kowalski"></div>
+        <div class="field"><label>Płeć do podziału składów</label><select id="memberGender"><option value="">Nie przypisano</option><option value="female">Dziewczyna</option><option value="male">Chłopak</option></select></div>
         <div class="field"><label>Kod logowania</label><input id="memberCode" required inputmode="numeric" placeholder="Np. 1234"></div>
         <button class="btn red" type="submit">➕ Dodaj członka</button>
       </form>
@@ -3832,6 +3837,16 @@ async function removeUniformMember(id){
 }
 
 
+async function updateMemberGender(id,gender){
+  try{
+    await api(`/api/members/${Number(id)}`,{method:"PUT",body:JSON.stringify({gender})});
+    const member=(state.data.members||[]).find(m=>Number(m.id)===Number(id));
+    if(member)member.gender=gender;
+    renderSelectionBoard();
+    toast("Zapisano podział zawodnika.");
+  }catch(e){toast("Nie udało się zapisać płci: "+e.message,"error");await loadData();}
+}
+
 function renderManage(){
   const members=state.data.members || [];
   $("membersManage").innerHTML=state.role==="admin" && members.length ? members.map(m=>`
@@ -3840,6 +3855,12 @@ function renderManage(){
         <div>
           <b>${escapeHtml(m.first_name || m.name || "")} ${escapeHtml(m.last_name || "")}</b>
           <div class="muted">${escapeHtml(m.role || "member")}</div>
+          <label style="display:block;margin-top:9px">Podział do składów</label>
+          <select aria-label="Płeć zawodnika" onchange="updateMemberGender(${Number(m.id)},this.value)">
+            <option value="" ${!m.gender?'selected':''}>Nie przypisano</option>
+            <option value="female" ${m.gender==='female'?'selected':''}>Dziewczyna</option>
+            <option value="male" ${m.gender==='male'?'selected':''}>Chłopak</option>
+          </select>
         </div>
         ${state.role==="admin" ? `<button class="btn danger" onclick="deleteMember(${Number(m.id)})">Archiwizuj</button>` : ""}
       </div>
@@ -4273,6 +4294,7 @@ async function addMember(e){
         first_name:firstName,
         last_name:lastName,
         code,
+        gender:$("memberGender").value,
         role:"member"
       })
     });
@@ -4526,6 +4548,7 @@ function backToTimingMembers(){
 function renderTimingResults(){
   const analysisHeading=$("timingAnalysisTitle");
   const staff=["admin","guardian"].includes(state.role);
+  renderSelectionBoard();
   if(analysisHeading) analysisHeading.textContent=state.role==="member"?"📊 Twoja analiza":"📊 Analiza wyników drużyny";
   const memberBase=state.role==="member"?timingResults.filter(r=>Number(r.member_id)===Number(state.memberId)):timingResults;
   const filter=$("timingAnalysisFilter");
@@ -4635,6 +4658,36 @@ function renderTimingResults(){
 }
   renderGuardianCompetitionAnalysis();
 
+
+
+function renderSelectionBoard(){
+  const root=$("selectionBoard");if(!root)return;
+  const staff=["admin","guardian"].includes(state.role);root.classList.toggle("hidden",!staff);if(!staff)return;
+  const members=(state.data?.members||[]).filter(m=>!m.role||m.role==="member");
+  const map=new Map(members.map(m=>[Number(m.id),m]));
+  const attempts=timingResults.filter(r=>r.member_id!=null);
+  attempts.forEach(r=>{const id=Number(r.member_id);if(!map.has(id))map.set(id,{id,first_name:r.first_name||"",last_name:r.last_name||"",gender:r.gender||""});});
+  const groups={female:[],male:[],unknown:[]};
+  [...map.values()].sort((a,b)=>(a.first_name+" "+a.last_name).localeCompare(b.first_name+" "+b.last_name,"pl")).forEach(m=>{
+    const gender=m.gender==="female"?"female":m.gender==="male"?"male":"unknown";
+    const own=attempts.filter(r=>Number(r.member_id)===Number(m.id));
+    if(!own.length&&gender==="unknown")return;
+    const exercises=new Map();own.forEach(r=>{const k=String(r.exercise||"Pozostałe próby").trim()||"Pozostałe próby";if(!exercises.has(k))exercises.set(k,[]);exercises.get(k).push(r);});
+    groups[gender].push({m,exercises});
+  });
+  const total=attempts.filter(r=>r.valid!==false&&r.valid!==0).length;
+  const group=(key,label,emoji)=>{const list=groups[key];return `<section class="selection-group"><div class="selection-group-head"><h3>${emoji} ${label}</h3><span>${list.length} zawodników</span></div>${list.length?`<div class="selection-people-grid">${list.map(({m,exercises})=>{
+    const name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP",count=[...exercises.values()].reduce((n,a)=>n+a.length,0);
+    const parts=[...exercises.entries()].sort((a,b)=>a[0].localeCompare(b[0],"pl")).map(([exercise,rows])=>{
+      const valid=rows.filter(r=>r.valid!==false&&r.valid!==0),times=valid.map(timingFinalMs).filter(Number.isFinite);
+      const best=times.length?Math.min(...times):null,avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,worst=times.length?Math.max(...times):null;
+      const all=[...rows].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+      return `<div class="selection-exercise"><div class="selection-exercise-title">${escapeHtml(exercise)}</div><div class="selection-metrics"><div class="selection-metric best"><b>${best===null?"—":formatTiming(best)}</b><span>Najlepszy</span></div><div class="selection-metric"><b>${avg===null?"—":formatTiming(avg)}</b><span>Średni</span></div><div class="selection-metric"><b>${worst===null?"—":formatTiming(worst)}</b><span>Najgorszy</span></div></div><div class="selection-attempts">${all.map((r,i)=>`<span class="selection-attempt ${r.valid===false||r.valid===0?"invalid":""}" title="${escapeHtml(r.created_at||"")}">${i+1}. ${formatTiming(timingFinalMs(r))}${r.valid===false||r.valid===0?" · nieważny":""}</span>`).join("")}</div><div class="selection-attempt-note">Ważne próby: ${valid.length} / ${rows.length} · Błędy: ${valid.reduce((n,r)=>n+Number(r.errors||0),0)}</div></div>`;
+    }).join("");
+    return `<article class="selection-person"><div class="selection-person-head"><div class="selection-person-name">${escapeHtml(name)}</div><span class="selection-person-count">${count} prób</span></div>${parts||'<div class="selection-empty">Brak zapisanych pomiarów.</div>'}</article>`;
+  }).join("")}</div>`:'<div class="selection-empty">Brak przypisanych zawodników.</div>'}</section>`;};
+  root.innerHTML=`<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Tablica selekcji zawodników</h2><p>Porównanie wszystkich zapisanych prób. Statystyki liczone są z ważnych pomiarów, a nieważne pozostają widoczne w historii.</p><div class="selection-summary"><div><b>${map.size}</b><span>Zawodników</span></div><div><b>${total}</b><span>Ważnych prób</span></div><div><b>${new Set(attempts.map(r=>String(r.exercise||"").trim()).filter(Boolean)).size}</b><span>Konkurencji</span></div></div></div>${group("female","DZIEWCZYNY","♀️")}${group("male","CHŁOPAKI","♂️")}${group("unknown","NIEPRZYPISANI","👤")}<p class="muted" style="font-size:10px;margin:10px 3px">Aktualizowana po każdym odświeżeniu wyników stopera. Historia pomiarów pozostaje bez zmian.</p>`;
+}
 
 function renderGuardianCompetitionAnalysis(){
   const root=$("guardianCompetitionAnalysis");
