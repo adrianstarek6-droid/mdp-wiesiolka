@@ -4705,37 +4705,31 @@ function renderSelectionBoard(){
   const root=$("selectionBoard");if(!root)return;
   const staff=["admin","guardian"].includes(state.role);root.classList.toggle("hidden",!staff);if(!staff)return;
   const members=(state.data?.members||[]).filter(m=>!m.role||m.role==="member");
-  const memberMap=new Map(members.map(m=>[Number(m.id),m]));
+  const map=new Map(members.map(m=>[Number(m.id),m]));
   const attempts=timingResults.filter(r=>r.member_id!=null);
-  attempts.forEach(r=>{const id=Number(r.member_id);if(!memberMap.has(id))memberMap.set(id,{id,first_name:r.first_name||"",last_name:r.last_name||"",gender:r.gender||""});});
-  const genders=[{key:"female",label:"DZIEWCZYNY",icon:"♀️"},{key:"male",label:"CHŁOPAKI",icon:"♂️"},{key:"unknown",label:"NIEPRZYPISANI",icon:"👤"}];
-  const validAttempts=attempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
-  const exerciseNames=[...new Set(attempts.map(r=>String(r.exercise||"Pozostałe próby").trim()||"Pozostałe próby"))].sort((a,b)=>a.localeCompare(b,"pl"));
-  const genderOf=m=>m.gender==="female"?"female":m.gender==="male"?"male":"unknown";
-  const nameOf=m=>((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP";
-  const fmt=v=>Number.isFinite(v)?formatTiming(v):"—";
-  const sections=genders.map(g=>{
-    const groupMembers=[...memberMap.values()].filter(m=>genderOf(m)===g.key);
-    const exerciseBlocks=exerciseNames.map(exercise=>{
-      const ranking=groupMembers.map(m=>{
-        const rows=attempts.filter(r=>Number(r.member_id)===Number(m.id)&&(String(r.exercise||"Pozostałe próby").trim()||"Pozostałe próby")===exercise);
-        const valid=rows.filter(r=>r.valid!==false&&r.valid!==0).map(r=>({row:r,ms:timingFinalMs(r)})).filter(x=>Number.isFinite(x.ms));
-        if(!valid.length)return null;
-        const times=valid.map(x=>x.ms);
-        return {member:m,name:nameOf(m),rows:[...rows].sort((a,b)=>new Date(a.created_at||0)-new Date(b.created_at||0)),valid,best:Math.min(...times),avg:Math.round(times.reduce((a,b)=>a+b,0)/times.length),worst:Math.max(...times)};
-      }).filter(Boolean).sort((a,b)=>a.best-b.best||a.avg-b.avg||a.name.localeCompare(b.name,"pl"));
-      if(!ranking.length)return "";
-      const rowsHtml=ranking.map((p,i)=>{
-        const attemptsHtml=p.rows.map((r,j)=>{const invalid=r.valid===false||r.valid===0;return '<span class="selection-attempt '+(invalid?"invalid":"")+'">'+(j+1)+". "+fmt(timingFinalMs(r))+(invalid?" · nieważny":"")+"</span>";}).join("");
-        return '<article class="selection-rank-row"><span class="selection-place '+(i===0?"first":"")+'">'+(i+1)+'</span><div class="selection-athlete"><b>'+escapeHtml(p.name)+'</b><small>'+p.valid.length+" ważnych / "+p.rows.length+' prób</small><details class="selection-attempt-details"><summary>Wszystkie czasy</summary><div class="selection-attempt-list">'+attemptsHtml+"</div></details></div><b class="selection-time best">"+fmt(p.best)+"</b><b class="selection-time">"+fmt(p.avg)+"</b><b class="selection-time">"+fmt(p.worst)+"</b></article>";
-      }).join("");
-      return '<section class="selection-race"><div class="selection-race-head"><b>'+escapeHtml(exercise)+'</b><span>'+ranking.length+' zawodników</span></div><div class="selection-table-head"><span>M.</span><span>ZAWODNIK</span><span>NAJLEPSZY</span><span>ŚREDNI</span><span>NAJGORSZY</span></div><div class="selection-table-body">'+rowsHtml+"</div></section>";
+  attempts.forEach(r=>{const id=Number(r.member_id);if(!map.has(id))map.set(id,{id,first_name:r.first_name||"",last_name:r.last_name||"",gender:r.gender||""});});
+  const groups={female:[],male:[],unknown:[]};
+  [...map.values()].sort((a,b)=>(a.first_name+" "+a.last_name).localeCompare(b.first_name+" "+b.last_name,"pl")).forEach(m=>{
+    const gender=m.gender==="female"?"female":m.gender==="male"?"male":"unknown";
+    const own=attempts.filter(r=>Number(r.member_id)===Number(m.id));
+    if(!own.length&&gender==="unknown")return;
+    const exercises=new Map();own.forEach(r=>{const k=String(r.exercise||"Pozostałe próby").trim()||"Pozostałe próby";if(!exercises.has(k))exercises.set(k,[]);exercises.get(k).push(r);});
+    groups[gender].push({m,exercises});
+  });
+  const total=attempts.filter(r=>r.valid!==false&&r.valid!==0).length;
+  const group=(key,label,emoji)=>{const list=groups[key];return `<section class="selection-group"><div class="selection-group-head"><h3>${emoji} ${label}</h3><span>${list.length} zawodników</span></div>${list.length?`<div class="selection-people-grid">${list.map(({m,exercises})=>{
+    const name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP",count=[...exercises.values()].reduce((n,a)=>n+a.length,0);
+    const parts=[...exercises.entries()].sort((a,b)=>a[0].localeCompare(b[0],"pl")).map(([exercise,rows])=>{
+      const valid=rows.filter(r=>r.valid!==false&&r.valid!==0),times=valid.map(timingFinalMs).filter(Number.isFinite);
+      const best=times.length?Math.min(...times):null,avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,worst=times.length?Math.max(...times):null;
+      const all=[...rows].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+      return `<div class="selection-exercise"><div class="selection-exercise-title">${escapeHtml(exercise)}</div><div class="selection-metrics"><div class="selection-metric best"><b>${best===null?"—":formatTiming(best)}</b><span>Najlepszy</span></div><div class="selection-metric"><b>${avg===null?"—":formatTiming(avg)}</b><span>Średni</span></div><div class="selection-metric"><b>${worst===null?"—":formatTiming(worst)}</b><span>Najgorszy</span></div></div><div class="selection-attempts">${all.map((r,i)=>`<span class="selection-attempt ${r.valid===false||r.valid===0?"invalid":""}" title="${escapeHtml(r.created_at||"")}">${i+1}. ${formatTiming(timingFinalMs(r))}${r.valid===false||r.valid===0?" · nieważny":""}</span>`).join("")}</div><div class="selection-attempt-note">Ważne próby: ${valid.length} / ${rows.length} · Błędy: ${valid.reduce((n,r)=>n+Number(r.errors||0),0)}</div></div>`;
     }).join("");
-    if(!exerciseBlocks)return "";
-    return '<section class="selection-gender"><div class="selection-gender-title"><h3>'+g.icon+" "+g.label+'</h3><span>'+groupMembers.length+' osób</span></div>'+exerciseBlocks+"</section>";
-  }).join("");
-  root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Ranking zawodników</h2><p>Każda konkurencja ma osobny ranking. Kolejność ustala najlepszy ważny czas — od najszybszego.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Zawodników</span></div><div><b>'+validAttempts.length+'</b><span>Ważnych prób</span></div><div><b>'+exerciseNames.length+'</b><span>Konkurencji</span></div></div></div>'+(sections||'<div class="selection-empty">Brak zapisanych wyników do rankingu.</div>')+'<p class="selection-live-note">Ranking odświeża się po zapisaniu lub odświeżeniu wyników stopera. Nieważne próby nie wpływają na miejsce.</p>';
+    return `<article class="selection-person"><div class="selection-person-head"><div class="selection-person-name">${escapeHtml(name)}</div><span class="selection-person-count">${count} prób</span></div>${parts||'<div class="selection-empty">Brak zapisanych pomiarów.</div>'}</article>`;
+  }).join("")}</div>`:'<div class="selection-empty">Brak przypisanych zawodników.</div>'}</section>`;};
+  root.innerHTML=`<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Tablica selekcji zawodników</h2><p>Porównanie wszystkich zapisanych prób. Statystyki liczone są z ważnych pomiarów, a nieważne pozostają widoczne w historii.</p><div class="selection-summary"><div><b>${map.size}</b><span>Zawodników</span></div><div><b>${total}</b><span>Ważnych prób</span></div><div><b>${new Set(attempts.map(r=>String(r.exercise||"").trim()).filter(Boolean)).size}</b><span>Konkurencji</span></div></div></div>${group("female","DZIEWCZYNY","♀️")}${group("male","CHŁOPAKI","♂️")}${group("unknown","NIEPRZYPISANI","👤")}<p class="muted" style="font-size:10px;margin:10px 3px">Aktualizowana po każdym odświeżeniu wyników stopera. Historia pomiarów pozostaje bez zmian.</p>`;
 }
+
 function renderGuardianCompetitionAnalysis(){
   const root=$("guardianCompetitionAnalysis");
   if(!root)return;
