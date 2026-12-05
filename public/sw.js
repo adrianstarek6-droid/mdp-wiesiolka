@@ -1,4 +1,4 @@
-const CACHE_NAME = "mdp-wiesiolka-v59";
+const CACHE_NAME = "mdp-wiesiolka-v60";
 
 const FILES_TO_CACHE = [
   "/",
