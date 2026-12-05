@@ -379,8 +379,10 @@ async function initDb() {
       last_name TEXT,
       code_hash TEXT,
       photo TEXT,
-      archived_at TIMESTAMPTZ
+      archived_at TIMESTAMPTZ,
+      gender TEXT NOT NULL DEFAULT ''
     );
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS attendance (
       id SERIAL PRIMARY KEY,
@@ -1681,6 +1683,7 @@ app.get('/api/data', auth, async (req, res) => {
           role,
           photo,
           name,
+          gender,
           created_at
           ${['guardian','admin'].includes(req.role) ? ', address, phone, guardian_phone' : ''}
         FROM members
@@ -2683,8 +2686,8 @@ app.post(
       const r = await pool.query(
         `
         INSERT INTO members
-        (first_name,last_name,name,role,code_hash)
-        VALUES($1,$2,$3,$4,$5)
+        (first_name,last_name,name,role,code_hash,gender)
+        VALUES($1,$2,$3,$4,$5,$6)
         RETURNING
           id,
           first_name,
@@ -2697,7 +2700,8 @@ app.post(
           last,
           `${first} ${last}`,
           req.body.role || 'member',
-          hashCode(code)
+          hashCode(code),
+          ['female','male'].includes(req.body.gender) ? req.body.gender : ''
         ]
       );
 
@@ -2731,8 +2735,9 @@ app.put(
           name=COALESCE($3,name),
           role=COALESCE($4,role),
           code_hash=COALESCE($5,code_hash),
-          photo=COALESCE($6,photo)
-        WHERE id=$7
+          photo=COALESCE($6,photo),
+          gender=COALESCE($7,gender)
+        WHERE id=$8
         RETURNING
           id,
           first_name,
@@ -2761,6 +2766,8 @@ app.put(
 
           b.photo ||
             null,
+
+          b.gender === 'female' || b.gender === 'male' ? b.gender : (b.gender === '' ? '' : null),
 
           req.params.id
         ]
