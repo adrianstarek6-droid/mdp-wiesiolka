@@ -4709,12 +4709,11 @@ function renderSelectionBoard(){
   root.classList.toggle("hidden",!staff);
   if(!staff)return;
   const members=(state.data?.members||[]).filter(m=>!m.role||m.role==="member");
-  const attempts=(timingResults||[]).filter(r=>r.member_id!=null);
+  // Składy budujemy wyłącznie z aktualnej, aktywnej listy członków z /api/data.
+  // Wyniki historyczne mogą zawierać osoby usunięte/archiwalne bez płci;
+  // nie wolno dopisywać ich do kadry ani zgłaszać przez nie brakującej płci.
   const memberMap=new Map(members.map(m=>[Number(m.id),m]));
-  attempts.forEach(r=>{
-    const id=Number(r.member_id);
-    if(!memberMap.has(id))memberMap.set(id,{id,first_name:r.first_name||"",last_name:r.last_name||"",gender:r.gender||""});
-  });
+  const attempts=(timingResults||[]).filter(r=>r.member_id!=null&&memberMap.has(Number(r.member_id)));
   const valid=attempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
   const normalizeGender=value=>{
     const v=String(value||"").trim().toLowerCase();
@@ -4816,6 +4815,8 @@ function renderSelectionBoard(){
     '<p class="selection-live-note">Czasy drużyny są sumowane wyłącznie z osób, które mają pomiary — brak wyniku nie jest traktowany jak zero sekund. Średnia łączy konkurencje, więc jest ogólnym wskaźnikiem. To propozycja składu do oceny opiekuna, nie automatyczne zatwierdzenie do zawodów.</p>';
   const assigned=[...memberMap.values()].filter(m=>normalizeGender(m.gender)).length;
   const unassigned=memberMap.size-assigned;
+  const femaleCount=rankingByGender.female?.length||0;
+  const maleCount=rankingByGender.male?.length||0;
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
     groups.map(renderGroup).join("")+teams+
     (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
