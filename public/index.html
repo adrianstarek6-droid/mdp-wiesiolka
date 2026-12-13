@@ -4707,7 +4707,6 @@ function renderSelectionBoard(){
   const staff=["admin","guardian"].includes(state.role);
   root.classList.toggle("hidden",!staff);
   if(!staff)return;
-
   const members=(state.data?.members||[]).filter(m=>!m.role||m.role==="member");
   const attempts=(timingResults||[]).filter(r=>r.member_id!=null);
   const memberMap=new Map(members.map(m=>[Number(m.id),m]));
@@ -4715,8 +4714,13 @@ function renderSelectionBoard(){
     const id=Number(r.member_id);
     if(!memberMap.has(id))memberMap.set(id,{id,first_name:r.first_name||"",last_name:r.last_name||"",gender:r.gender||""});
   });
-
   const valid=attempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
+  const normalizeGender=value=>{
+    const v=String(value||"").trim().toLowerCase();
+    if(["female","f","girl","girls","dziewczyna","dziewczęta","kobieta","k"].includes(v))return "female";
+    if(["male","m","boy","boys","chłopak","chlopak","chłopcy","mezczyzna","mężczyzna"].includes(v))return "male";
+    return "";
+  };
   const groups=[
     {key:"female",label:"DZIEWCZĘTA",symbol:"♀",tone:"female"},
     {key:"male",label:"CHŁOPAKI",symbol:"♂",tone:"male"}
@@ -4726,21 +4730,29 @@ function renderSelectionBoard(){
       .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
     const validRows=all.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
     const times=validRows.map(timingFinalMs);
-    if(!times.length)return null;
-    const avg=times.reduce((sum,t)=>sum+t,0)/times.length;
-    const best=Math.min(...times),worst=Math.max(...times);
-    const deviation=Math.sqrt(times.reduce((sum,t)=>sum+Math.pow(t-avg,2),0)/times.length);
+    const avg=times.length?times.reduce((sum,t)=>sum+t,0)/times.length:null;
+    const best=times.length?Math.min(...times):null;
+    const worst=times.length?Math.max(...times):null;
+    const deviation=times.length?Math.sqrt(times.reduce((sum,t)=>sum+Math.pow(t-avg,2),0)/times.length):null;
     return {
-      member,all,validRows,times,avg:Math.round(avg),best,worst,
-      deviation:Math.round(deviation),errors:validRows.reduce((n,r)=>n+(Number(r.errors)||0),0),
+      member,all,validRows,times,hasData:times.length>0,
+      avg:avg===null?null:Math.round(avg),best,worst,
+      deviation:deviation===null?null:Math.round(deviation),
+      errors:validRows.reduce((n,r)=>n+(Number(r.errors)||0),0),
       penaltyPoints:validRows.reduce((n,r)=>n+(Number(r.penalty_points)||0),0),
       exercises:[...new Set(validRows.map(r=>String(r.exercise||"").trim()).filter(Boolean))]
     };
   };
   const rankingByGender={};
+  const sortRoster=(a,b)=>{
+    if(a.hasData!==b.hasData)return a.hasData?-1:1;
+    if(a.hasData&&b.hasData)return a.avg-b.avg||a.best-b.best||a.deviation-b.deviation||a.errors-b.errors;
+    const an=((a.member.first_name||"")+" "+(a.member.last_name||a.member.name||"")).trim();
+    const bn=((b.member.first_name||"")+" "+(b.member.last_name||b.member.name||"")).trim();
+    return an.localeCompare(bn,"pl");
+  };
   const renderGroup=g=>{
-    const ranking=[...memberMap.values()].filter(m=>m.gender===g.key).map(statsFor).filter(Boolean)
-      .sort((a,b)=>a.best-b.best||a.avg-b.avg||String(a.member.first_name||"").localeCompare(String(b.member.first_name||""),"pl"));
+    const ranking=[...memberMap.values()].filter(m=>normalizeGender(m.gender)===g.key).map(statsFor).sort(sortRoster);
     rankingByGender[g.key]=ranking;
     const rows=ranking.map((item,index)=>{
       const m=item.member;
@@ -4753,60 +4765,60 @@ function renderSelectionBoard(){
         return '<span class="selection-attempt '+(validAttempt?"":"invalid")+'">'+(i+1)+". "+exercise+" · "+formatTiming(ms)+(validAttempt?"":" · nieważny")+'</span>';
       }).filter(Boolean).join("");
       const details=history?'<details class="selection-attempt-details"><summary>Historia prób ('+item.all.length+')</summary><div class="selection-attempt-list">'+history+'</div></details>':"";
-      return '<div class="selection-rank-row"><span class="selection-place '+(index===0?"first":"")+'">'+(index+1)+'</span><div class="selection-athlete"><b>'+escapeHtml(name)+'</b><small>'+item.times.length+' ważnych prób</small>'+details+'</div><b class="selection-time best">'+formatTiming(item.best)+'</b><span class="selection-time">'+formatTiming(item.avg)+'</span><span class="selection-time">'+formatTiming(item.worst)+'</span></div>';
+      const noData='<small style="color:#ffb36b">Brak pomiarów — uwzględniony w składach</small>';
+      return '<div class="selection-rank-row"><span class="selection-place '+(index===0?"first":"")+'">'+(index+1)+'</span><div class="selection-athlete"><b>'+escapeHtml(name)+'</b>'+(item.hasData?'<small>'+item.times.length+' ważnych prób</small>':noData)+details+'</div><b class="selection-time best">'+(item.hasData?formatTiming(item.best):"—")+'</b><span class="selection-time">'+(item.hasData?formatTiming(item.avg):"—")+'</span><span class="selection-time">'+(item.hasData?formatTiming(item.worst):"—")+'</span></div>';
     }).join("");
-    return '<section class="selection-gender selection-'+g.tone+'"><div class="selection-gender-title"><h3>'+g.symbol+" "+g.label+'</h3><span>'+ranking.length+' sklasyfikowanych</span></div>'+
-      (ranking.length?'<div class="selection-race"><div class="selection-table-head"><span>#</span><span>ZAWODNIK</span><span>NAJLEPSZY</span><span>ŚREDNI</span><span>NAJGORSZY</span></div>'+rows+'</div>':'<div class="selection-empty">Brak ważnych zapisanych czasów.</div>')+'</section>';
+    const measured=ranking.filter(x=>x.hasData).length;
+    return '<section class="selection-gender selection-'+g.tone+'"><div class="selection-gender-title"><h3>'+g.symbol+" "+g.label+'</h3><span>'+ranking.length+' osób · '+measured+' z wynikami</span></div>'+
+      (ranking.length?'<div class="selection-race"><div class="selection-table-head"><span>#</span><span>ZAWODNIK</span><span>NAJLEPSZY</span><span>ŚREDNI</span><span>NAJGORSZY</span></div>'+rows+'</div>':'<div class="selection-empty">Brak członków przypisanych do tej kategorii.</div>')+'</section>';
   };
-
   const teamCard=(title,subtitle,list,accent)=>{
     const chosen=list.slice(0,5),reserves=list.slice(5);
-    const totals=chosen.reduce((t,x)=>({
+    const measured=chosen.filter(x=>x.hasData);
+    const totals=measured.reduce((t,x)=>({
       avg:t.avg+x.avg,best:t.best+x.best,worst:t.worst+x.worst,
       attempts:t.attempts+x.times.length,errors:t.errors+x.errors,
-      penalties:t.penalties+x.penaltyPoints,deviation:t.deviation+x.deviation
-    }),{avg:0,best:0,worst:0,attempts:0,errors:0,penalties:0,deviation:0});
+      penalties:t.penalties+x.penaltyPoints
+    }),{avg:0,best:0,worst:0,attempts:0,errors:0,penalties:0});
     const rows=chosen.map((x,index)=>{
       const m=x.member;
       const name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP";
-      const confidence=x.times.length===1?"1 próba · mało danych":x.times.length<4?x.times.length+" próby · wstępna ocena":x.times.length+" prób · lepsza podstawa";
+      const confidence=!x.hasData?"Brak pomiarów · do sprawdzenia na treningu":x.times.length===1?"1 próba · mało danych":x.times.length<4?x.times.length+" próby · wstępna ocena":x.times.length+" prób · lepsza podstawa";
+      const times=x.hasData?'<div style="text-align:right"><b style="font-variant-numeric:tabular-nums">'+formatTiming(x.avg)+'</b><small class="muted" style="display:block">średnia</small></div>':'<div style="text-align:right"><b style="color:#ffb36b">—</b><small class="muted" style="display:block">brak danych</small></div>';
+      const metrics=x.hasData?'<div style="padding:5px 0 9px 33px;color:#aab2bb;font-size:11px">Najlepszy '+formatTiming(x.best)+' · najgorszy '+formatTiming(x.worst)+' · rozrzut '+formatTiming(x.deviation)+'</div>':'';
       return '<div style="display:grid;grid-template-columns:25px minmax(0,1fr) auto;gap:8px;align-items:center;padding:11px 0;border-bottom:1px solid #30343a">'+
-        '<b style="color:#ff6268">'+(index+1)+'</b><div style="min-width:0"><b style="display:block;overflow-wrap:anywhere">'+escapeHtml(name)+'</b><small class="muted">'+confidence+' · '+x.errors+' błędów · '+x.exercises.length+' konkurencje</small></div>'+
-        '<div style="text-align:right"><b style="font-variant-numeric:tabular-nums">'+formatTiming(x.avg)+'</b><small class="muted" style="display:block">średnia</small></div></div>'+
-        '<div style="padding:5px 0 9px 33px;color:#aab2bb;font-size:11px">Najlepszy '+formatTiming(x.best)+' · najgorszy '+formatTiming(x.worst)+' · rozrzut '+formatTiming(x.deviation)+'</div>';
+        '<b style="color:#ff6268">'+(index+1)+'</b><div style="min-width:0"><b style="display:block;overflow-wrap:anywhere">'+escapeHtml(name)+'</b><small class="muted">'+confidence+(x.hasData?' · '+x.errors+' błędów · '+x.exercises.length+' konkurencje':'')+'</small></div>'+times+'</div>'+metrics;
     }).join("");
-    const summary=chosen.length?'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0">'+
-      '<div class="stat"><strong>'+formatTiming(totals.avg)+'</strong><span>Suma średnich zawodników</span></div>'+
-      '<div class="stat"><strong>'+formatTiming(Math.round(totals.avg/chosen.length))+'</strong><span>Średnia na osobę</span></div>'+
+    const summary=measured.length?'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0">'+
+      '<div class="stat"><strong>'+formatTiming(totals.avg)+'</strong><span>Suma średnich zawodników z wynikami</span></div>'+
+      '<div class="stat"><strong>'+formatTiming(Math.round(totals.avg/measured.length))+'</strong><span>Średnia na osobę z wynikiem</span></div>'+
       '<div class="stat"><strong>'+formatTiming(totals.best)+'</strong><span>Suma najlepszych czasów</span></div>'+
       '<div class="stat"><strong>'+formatTiming(totals.worst)+'</strong><span>Suma najgorszych czasów</span></div>'+
       '<div class="stat"><strong>'+totals.attempts+'</strong><span>Ważne próby</span></div>'+
       '<div class="stat"><strong>'+totals.errors+' / '+totals.penalties+'</strong><span>Błędy / punkty karne</span></div></div>':
-      '<div class="selection-empty">Za mało zawodników z ważnymi pomiarami, aby ułożyć pełny skład.</div>';
+      '<div class="selection-empty">Brak pomiarów w tym składzie. Drużyna jest utworzona — statystyki pojawią się po zapisaniu prób.</div>';
     const reserveHtml=reserves.length?'<details style="margin-top:12px"><summary>Rezerwowi ('+reserves.length+')</summary>'+reserves.map(x=>{
       const m=x.member,name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP";
-      return '<div class="calendar-event-row"><b>'+escapeHtml(name)+'</b><span>Śr. '+formatTiming(x.avg)+' · '+x.times.length+' prób</span></div>';
+      return '<div class="calendar-event-row"><b>'+escapeHtml(name)+'</b><span>'+(x.hasData?'Śr. '+formatTiming(x.avg)+' · '+x.times.length+' prób':'Brak pomiarów')+'</span></div>';
     }).join("")+'</details>':"";
     return '<section class="card" style="margin:12px 0;border-color:'+accent+';background:linear-gradient(145deg,#171b20,#101215)">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div class="eyebrow">PROPOZYCJA SKŁADU</div><h3 style="margin:4px 0">'+title+'</h3></div><span class="badge">'+chosen.length+'/5 osób</span></div>'+
       '<p class="muted" style="font-size:12px;margin:5px 0 10px">'+subtitle+'</p>'+rows+summary+reserveHtml+'</section>';
   };
-
-  const femaleRanking=[...(rankingByGender.female||[])].sort((a,b)=>a.avg-b.avg||a.best-b.best||a.deviation-b.deviation||a.errors-b.errors);
-  const maleRanking=[...(rankingByGender.male||[])].sort((a,b)=>a.avg-b.avg||a.best-b.best||a.deviation-b.deviation||a.errors-b.errors);
+  const femaleRanking=[...(rankingByGender.female||[])];
+  const maleRanking=[...(rankingByGender.male||[])];
   const teams=
-    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Składy tworzą się automatycznie z aktualnych wyników. Główne kryterium to średni czas końcowy (z karami); przy podobnej średniej liczą się najlepszy czas, regularność i liczba błędów. W każdej kategorii pierwsza piątka tworzy skład, a kolejne osoby są rezerwą.</p></div>'+
-    teamCard("Drużyna męska","5 najlepszych chłopaków według średniej i stabilności wyników.",maleRanking,"#4388d8")+
-    teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt w aktualnym rankingu.",femaleRanking,"#d94c78")+
+    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Osoby z wynikami są ustawiane według średniego czasu końcowego, a osoby bez wyników trafiają na koniec i pozostają w składach lub rezerwie. Skład aktualizuje się po każdym nowym lub unieważnionym pomiarze.</p></div>'+
+    teamCard("Drużyna męska","Pierwsza piątka chłopaków według aktualnych wyników; bez wyników — na końcu listy.",maleRanking,"#4388d8")+
+    teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt według aktualnych wyników.",femaleRanking,"#d94c78")+
     teamCard("Drużyna damska 2","Kolejna piątka dziewcząt — bez powtarzania zawodniczek z pierwszego składu.",femaleRanking.slice(5),"#a66cff")+
-    '<p class="selection-live-note">Analiza obejmuje wszystkie ważne próby ze wszystkich konkurencji. Kary są doliczane do czasu końcowego. Wyniki z różnych konkurencji nie są idealnym porównaniem 1:1, dlatego składy są propozycją do oceny opiekuna, a nie automatycznym zatwierdzeniem do zawodów. Jedna próba oznacza niską pewność oceny. Każdy nowy zapis lub unieważnienie wyniku automatycznie przelicza rankingi, średnie i składy.</p>';
-
-  const assigned=[...memberMap.values()].filter(m=>m.gender==="female"||m.gender==="male").length;
+    '<p class="selection-live-note">Czasy drużyny są sumowane wyłącznie z osób, które mają pomiary — brak wyniku nie jest traktowany jak zero sekund. Średnia łączy konkurencje, więc jest ogólnym wskaźnikiem. To propozycja składu do oceny opiekuna, nie automatyczne zatwierdzenie do zawodów.</p>';
+  const assigned=[...memberMap.values()].filter(m=>normalizeGender(m.gender)).length;
   const unassigned=memberMap.size-assigned;
-  root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Jedna tabela dla każdej grupy. Zestawienie obejmuje wszystkie ważne próby ze wszystkich konkurencji. Kolejność: od najlepszego (najszybszego) czasu.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana płeć</span></div></div></div>'+
+  root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
     groups.map(renderGroup).join("")+teams+
-    (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' członków. Uzupełnij płeć w Zarządzanie → Członkowie.</div>':"")+
-    '<p class="selection-live-note">Najlepszy, średni i najgorszy czas w tabelach są liczone ze wszystkich ważnych prób danego członka. Średnia łączy konkurencje, więc traktuj ją jako ogólne podsumowanie, a nie porównanie konkretnej konkurencji. Nowe zapisane wyniki automatycznie aktualizują ranking.</p>';
+    (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
+    '<p class="selection-live-note">Najlepszy, średni i najgorszy czas są liczone ze wszystkich ważnych prób danego członka. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
 function renderGuardianCompetitionAnalysis(){
   const root=$("guardianCompetitionAnalysis");
