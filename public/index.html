@@ -4772,7 +4772,7 @@ function renderSelectionBoard(){
   const rankingByGender={};
   const sortRoster=(a,b)=>{
     if(a.hasData!==b.hasData)return a.hasData?-1:1;
-    if(a.hasData&&b.hasData)return a.avg-b.avg||a.best-b.best||a.deviation-b.deviation||a.errors-b.errors;
+    if(a.hasData&&b.hasData)return a.best-b.best||a.avg-b.avg||a.deviation-b.deviation||a.errors-b.errors;
     const an=((a.member.first_name||"")+" "+(a.member.last_name||a.member.name||"")).trim();
     const bn=((b.member.first_name||"")+" "+(b.member.last_name||b.member.name||"")).trim();
     return an.localeCompare(bn,"pl");
@@ -4810,7 +4810,7 @@ function renderSelectionBoard(){
       const m=x.member;
       const name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP";
       const confidence=!x.hasData?"Brak pomiarów · do sprawdzenia na treningu":x.times.length===1?"1 próba · mało danych":x.times.length<4?x.times.length+" próby · wstępna ocena":x.times.length+" prób · lepsza podstawa";
-      const times=x.hasData?'<div style="text-align:right"><b style="font-variant-numeric:tabular-nums">'+formatTiming(x.avg)+'</b><small class="muted" style="display:block">średnia</small></div>':'<div style="text-align:right"><b style="color:#ffb36b">—</b><small class="muted" style="display:block">brak danych</small></div>';
+      const times=x.hasData?'<div style="text-align:right"><b style="font-variant-numeric:tabular-nums">'+formatTiming(x.best)+'</b><small class="muted" style="display:block">najlepszy bieg</small><small class="muted" style="display:block">śr. '+formatTiming(x.avg)+'</small></div>':'<div style="text-align:right"><b style="color:#ffb36b">—</b><small class="muted" style="display:block">brak danych</small></div>';
       const metrics=x.hasData?'<div style="padding:5px 0 9px 33px;color:#aab2bb;font-size:11px">Najlepszy '+formatTiming(x.best)+' · najgorszy '+formatTiming(x.worst)+' · rozrzut '+formatTiming(x.deviation)+'</div>':'';
       return '<div style="display:grid;grid-template-columns:25px minmax(0,1fr) auto;gap:8px;align-items:center;padding:11px 0;border-bottom:1px solid #30343a">'+
         '<b style="color:#ff6268">'+(index+1)+'</b><div style="min-width:0"><b style="display:block;overflow-wrap:anywhere">'+escapeHtml(name)+'</b><small class="muted">'+confidence+(x.hasData?' · '+x.errors+' błędów · '+x.exercises.length+' konkurencje':'')+'</small></div>'+times+'</div>'+metrics;
@@ -4834,11 +4834,11 @@ function renderSelectionBoard(){
   const femaleRanking=[...(rankingByGender.female||[])];
   const maleRanking=[...(rankingByGender.male||[])];
   const teams=
-    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Osoby z wynikami są ustawiane według średniego czasu końcowego, a osoby bez wyników trafiają na koniec i pozostają w składach lub rezerwie. Skład aktualizuje się po każdym nowym lub unieważnionym pomiarze.</p></div>'+
-    teamCard("Drużyna męska","Pierwsza piątka chłopaków według aktualnych wyników; bez wyników — na końcu listy.",maleRanking,"#4388d8")+
-    teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt według aktualnych wyników.",femaleRanking,"#d94c78")+
-    teamCard("Drużyna damska 2","Kolejna piątka dziewcząt — bez powtarzania zawodniczek z pierwszego składu.",femaleRanking.slice(5),"#a66cff")+
-    '<p class="selection-live-note">Czasy drużyny są sumowane wyłącznie z osób, które mają pomiary — brak wyniku nie jest traktowany jak zero sekund. Średnia łączy konkurencje, więc jest ogólnym wskaźnikiem. To propozycja składu do oceny opiekuna, nie automatyczne zatwierdzenie do zawodów.</p>';
+    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Składy są ustawiane według najlepszego pojedynczego ważnego biegu (najszybszy czas), a osoby bez wyników trafiają na koniec. Skład aktualizuje się po każdym nowym lub unieważnionym pomiarze.</p></div>'+
+    teamCard("Drużyna męska","Pierwsza piątka chłopaków według najszybszego pojedynczego biegu.",maleRanking,"#4388d8")+
+    teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt według najszybszego pojedynczego biegu.",femaleRanking,"#d94c78")+
+    teamCard("Drużyna damska 2","Kolejne pięć dziewcząt według najlepszego biegu — bez powtarzania zawodniczek z pierwszego składu.",femaleRanking.slice(5),"#a66cff")+
+    '<p class="selection-live-note">O kolejności w drużynach decyduje najlepszy pojedynczy ważny bieg każdego zawodnika. Średnia i pozostałe statystyki są informacyjne. To propozycja składu do oceny opiekuna.</p>';
   const assigned=[...memberMap.values()].filter(m=>normalizeGender(m.gender)).length;
   const unassigned=memberMap.size-assigned;
   const femaleCount=rankingByGender.female?.length||0;
@@ -4846,7 +4846,7 @@ function renderSelectionBoard(){
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
     groups.map(renderGroup).join("")+teams+
     (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
-    '<p class="selection-live-note">Najlepszy, średni i najgorszy czas są liczone ze wszystkich ważnych prób danego członka. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
+    '<p class="selection-live-note">Składy i ranking są sortowane od najszybszego najlepszego biegu do najwolniejszego. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
 function renderGuardianCompetitionAnalysis(){
   const root=$("guardianCompetitionAnalysis");
