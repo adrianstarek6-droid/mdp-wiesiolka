@@ -4728,14 +4728,18 @@ function renderSelectionBoard(){
   const staff=["admin","guardian"].includes(state.role);
   root.classList.toggle("hidden",!staff);
   if(!staff)return;
-  const isActiveMember=m=>m&&(!m.archived_at)&&String(m.role||"member").trim().toLowerCase()==="member";
+  const isActiveMember=m=>{
+    if(!m||m.archived_at)return false;
+    const role=String(m.role||"member").trim().toLowerCase();
+    return !["admin","administrator","guardian","opiekun","staff"].includes(role);
+  };
   const members=(state.data?.members||[]).filter(isActiveMember);
   // Główna lista pochodzi z /api/data. Uzupełniamy ją danymi członków z pomiarów,
   // jeśli lista /api/data jest chwilowo niepełna. Archiwalni i opiekunowie są pomijani.
   const memberMap=new Map(members.map(m=>[Number(m.id),m]));
   (timingResults||[]).forEach(r=>{
     const id=Number(r.member_id);
-    if(id>0&&!memberMap.has(id)&&isActiveMember({id,role:r.role,gender:r.gender,archived_at:r.archived_at})){
+    if(id>0&&!memberMap.has(id)&&normalizeGender(r.gender)&&isActiveMember({id,role:r.role,gender:r.gender,archived_at:r.archived_at})){
       memberMap.set(id,{id,role:r.role,gender:r.gender,first_name:r.first_name||"",last_name:r.last_name||""});
     }
   });
