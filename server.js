@@ -1309,6 +1309,7 @@ app.get('/api/timing-results', auth, async (req, res) => {
       SELECT r.id, r.member_id, r.exercise, r.time_ms, r.errors,
              r.penalty_points, r.notes, r.splits, r.valid, r.invalid_reason,
              r.invalidated_at, r.created_at, m.first_name, m.last_name,
+             m.gender, m.role, m.archived_at,
              EXISTS(SELECT 1 FROM mdp_timing_videos v WHERE v.result_id=r.id) AS has_video
       FROM mdp_timing_results r
       JOIN members m ON m.id = r.member_id
