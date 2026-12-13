@@ -4573,12 +4573,32 @@ function renderTimingMemberOptions(){
     sel.innerHTML='<option value="">Wybierz członka…</option>'+members.map(m=>`<option value="${Number(m.id)}">${escapeHtml(`${m.first_name||""} ${m.last_name||m.name||""}`.trim())}</option>`).join("");
   }
 }
+let timingResultsLoading=false;
 async function loadTimingResults(){
+  if(timingResultsLoading)return;
+  timingResultsLoading=true;
   try{
-    const data=await api("/api/timing-results");timingResults=Array.isArray(data?.results)?data.results:[];
+    const data=await api("/api/timing-results");
+    timingResults=Array.isArray(data?.results)?data.results:[];
     renderTimingResults();
-  }catch(e){$("timingHistory").innerHTML=`<div class="empty">Nie udało się pobrać wyników: ${escapeHtml(e.message)}</div>`;}
+  }catch(e){
+    $("timingHistory").innerHTML=`<div class="empty">Nie udało się pobrać wyników: ${escapeHtml(e.message)}</div>`;
+  }finally{
+    timingResultsLoading=false;
+  }
 }
+// Automatyczne odświeżanie składów: co 15 sekund, gdy panel stopera jest otwarty.
+// Po powrocie do aplikacji pobieramy wyniki od razu, bez ręcznego klikania.
+setInterval(()=>{
+  if(document.visibilityState==="visible"&&["admin","guardian"].includes(state.role)&&$("timingScreen")?.classList.contains("active")){
+    loadTimingResults();
+  }
+},15000);
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible"&&["admin","guardian"].includes(state.role)&&$("timingScreen")?.classList.contains("active")){
+    loadTimingResults();
+  }
+});
 function openTimingMember(id){
   selectedTimingMemberId=Number(id)||null;
   renderTimingResults();
