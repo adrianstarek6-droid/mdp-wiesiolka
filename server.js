@@ -289,7 +289,9 @@ async function auth(req, res, next) {
   );
 
   req.role = role;
-  req.memberId = memberId;
+  // Identyfikator konta kadry nie pochodzi z nagłówka klienta.
+  // Ustawiamy go dopiero po uwierzytelnieniu konkretnego członka w bazie.
+  req.memberId = null;
 
   if (isAuthThrottled(req, res, role)) return;
 
