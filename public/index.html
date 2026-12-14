@@ -4728,6 +4728,12 @@ function renderSelectionBoard(){
   const staff=["admin","guardian"].includes(state.role);
   root.classList.toggle("hidden",!staff);
   if(!staff)return;
+  const normalizeGender=value=>{
+    const v=String(value||"").trim().toLowerCase();
+    if(["female","f","girl","girls","dziewczyna","dziewczęta","kobieta","k"].includes(v))return "female";
+    if(["male","m","boy","boys","chłopak","chlopak","chłopcy","mezczyzna","mężczyzna"].includes(v))return "male";
+    return "";
+  };
   const isActiveMember=m=>{
     if(!m||m.archived_at)return false;
     const role=String(m.role||"member").trim().toLowerCase();
@@ -4745,12 +4751,6 @@ function renderSelectionBoard(){
   });
   const attempts=(timingResults||[]).filter(r=>r.member_id!=null&&memberMap.has(Number(r.member_id)));
   const valid=attempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
-  const normalizeGender=value=>{
-    const v=String(value||"").trim().toLowerCase();
-    if(["female","f","girl","girls","dziewczyna","dziewczęta","kobieta","k"].includes(v))return "female";
-    if(["male","m","boy","boys","chłopak","chlopak","chłopcy","mezczyzna","mężczyzna"].includes(v))return "male";
-    return "";
-  };
   const groups=[
     {key:"female",label:"DZIEWCZĘTA",symbol:"♀",tone:"female"},
     {key:"male",label:"CHŁOPAKI",symbol:"♂",tone:"male"}
