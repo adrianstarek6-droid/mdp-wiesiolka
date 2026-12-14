@@ -4509,6 +4509,9 @@ let timingElapsedMs = 0;
 let timingInterval = null;
 let timingSplits = [];
 let timingResults = [];
+let squadMembers = [];
+let squadDataLoaded = false;
+let squadLoadError = "";
 let selectedTimingMemberId = null;
 
 function formatTiming(ms){
@@ -4580,6 +4583,15 @@ async function loadTimingResults(){
   try{
     const data=await api("/api/timing-results");
     timingResults=Array.isArray(data?.results)?data.results:[];
+    try{
+      const squadData=await api("/api/competition-squads");
+      squadMembers=Array.isArray(squadData?.members)?squadData.members:[];
+      squadDataLoaded=true;
+      squadLoadError="";
+    }catch(squadError){
+      squadDataLoaded=false;
+      squadLoadError=squadError.message||"Nie udało się pobrać danych składów.";
+    }
     renderTimingResults();
   }catch(e){
     $("timingHistory").innerHTML=`<div class="empty">Nie udało się pobrać wyników: ${escapeHtml(e.message)}</div>`;
@@ -4739,17 +4751,15 @@ function renderSelectionBoard(){
     const role=String(m.role||"member").trim().toLowerCase();
     return !["admin","administrator","guardian","opiekun","staff"].includes(role);
   };
-  const members=(state.data?.members||[]).filter(isActiveMember);
-  // Główna lista pochodzi z /api/data. Uzupełniamy ją danymi członków z pomiarów,
-  // jeśli lista /api/data jest chwilowo niepełna. Archiwalni i opiekunowie są pomijani.
+  if(!squadDataLoaded){
+    root.innerHTML='<div class="selection-hero"><h2>🏆 Generalny ranking zawodników</h2><div class="selection-empty">'+(squadLoadError?'Nie udało się pobrać danych składów: '+escapeHtml(squadLoadError):'Pobieranie aktualnych wyników i składu…')+'</div></div>';
+    return;
+  }
+  const members=squadMembers;
   const memberMap=new Map(members.map(m=>[Number(m.id),m]));
-  (timingResults||[]).forEach(r=>{
-    const id=Number(r.member_id);
-    if(id>0&&!memberMap.has(id)&&normalizeGender(r.gender)&&isActiveMember({id,role:r.role,gender:r.gender,archived_at:r.archived_at})){
-      memberMap.set(id,{id,role:r.role,gender:r.gender,first_name:r.first_name||"",last_name:r.last_name||""});
-    }
-  });
-  const attempts=(timingResults||[]).filter(r=>r.member_id!=null&&memberMap.has(Number(r.member_id)));
+  const attempts=members.flatMap(m=>(Array.isArray(m.attempts)?m.attempts:[]).map(r=>({
+    ...r,member_id:m.id,first_name:m.first_name,last_name:m.last_name,gender:m.gender,role:m.role
+  })));
   const valid=attempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
   const groups=[
     {key:"female",label:"DZIEWCZĘTA",symbol:"♀",tone:"female"},
