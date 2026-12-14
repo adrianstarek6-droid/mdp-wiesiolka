@@ -3408,10 +3408,11 @@ app.get(
           status,
           COUNT(*)::int count
         FROM attendance
-        WHERE member_name=$1
+        WHERE member_id=$1
+           OR (member_id IS NULL AND member_name=$2)
         GROUP BY status
         `,
-        [name]
+        [m.rows[0].id, name]
       );
 
       const s = {
