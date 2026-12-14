@@ -1988,7 +1988,7 @@ app.get('/api/stats', auth, async (req, res) => {
       n
     ] = await Promise.all([
       pool.query(
-        'SELECT COUNT(*)::int c FROM members'
+        "SELECT COUNT(*)::int c FROM members WHERE COALESCE(role,'member')='member' AND archived_at IS NULL"
       ),
 
       pool.query(
