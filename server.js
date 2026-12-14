@@ -1323,6 +1323,42 @@ app.get('/api/timing-results', auth, async (req, res) => {
   }
 });
 
+// Dedykowane źródło danych dla automatycznych składów. Zwraca aktywną kadrę
+// i jej pomiary jednym zapytaniem, niezależnie od historii widoku stopera.
+app.get('/api/competition-squads', auth, staff, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT m.id, m.first_name, m.last_name, m.name, m.role, m.gender,
+             COALESCE(
+               json_agg(
+                 json_build_object(
+                   'id', r.id,
+                   'member_id', r.member_id,
+                   'exercise', r.exercise,
+                   'time_ms', r.time_ms,
+                   'errors', r.errors,
+                   'penalty_points', r.penalty_points,
+                   'valid', r.valid,
+                   'invalidated_at', r.invalidated_at,
+                   'created_at', r.created_at
+                 ) ORDER BY r.created_at DESC, r.id DESC
+               ) FILTER (WHERE r.id IS NOT NULL),
+               '[]'::json
+             ) AS attempts
+      FROM members m
+      LEFT JOIN mdp_timing_results r ON r.member_id = m.id
+      WHERE m.archived_at IS NULL
+        AND (m.role = 'member' OR m.role IS NULL)
+      GROUP BY m.id, m.first_name, m.last_name, m.name, m.role, m.gender
+      ORDER BY m.first_name, m.last_name, m.id
+    `);
+    res.json({members: result.rows});
+  } catch (e) {
+    console.error('Błąd pobierania danych składów:', e);
+    res.status(500).json({error: 'Nie udało się pobrać danych składów.'});
+  }
+});
+
 app.post('/api/timing-results', auth, staff, async (req, res) => {
   try {
     const exercise = String(req.body.exercise || '').trim().slice(0, 120);
