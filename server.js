@@ -5085,6 +5085,21 @@ app.get(
 // PUSH
 // ======================================================
 
+// Subskrypcje push pochodzą z przeglądarek, ale endpoint jest danymi klienta.
+// Dopuszczamy wyłącznie HTTPS i znane domeny standardowych usług Web Push,
+// aby API nie mogło zostać wykorzystane do wysyłania żądań na dowolne hosty.
+function isAllowedPushEndpoint(value) {
+  const match = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:[/?#]|$)/i.exec(String(value || '').trim());
+  if (!match) return false;
+  const host = match[1].toLowerCase();
+  return host === 'fcm.googleapis.com' ||
+    host === 'web.push.apple.com' ||
+    host.endsWith('.push.apple.com') ||
+    host === 'updates.push.services.mozilla.com' ||
+    host.endsWith('.push.services.mozilla.com') ||
+    host.endsWith('.notify.windows.com');
+}
+
 app.post(
   '/api/push/subscribe',
   auth,
@@ -5092,10 +5107,10 @@ app.post(
     try {
       const s = req.body;
 
-      if (!s?.endpoint) {
+      const endpoint = String(s?.endpoint || '').trim();
+      if (!endpoint || endpoint.length > 4096 || !isAllowedPushEndpoint(endpoint)) {
         return res.status(400).json({
-          error:
-            'Brak endpointu.'
+          error: 'Nieprawidłowy adres usługi powiadomień push.'
         });
       }
 
@@ -5122,8 +5137,8 @@ app.post(
           )
         `,
         [
-          s.endpoint,
-          JSON.stringify(s),
+          endpoint,
+          JSON.stringify({...s, endpoint}),
           Number.isInteger(memberId) &&
           memberId > 0
             ? memberId
