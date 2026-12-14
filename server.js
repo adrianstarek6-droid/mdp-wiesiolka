@@ -76,8 +76,21 @@ if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
   );
 }
 
-app.use(express.json({ limit: '350mb' }));
-app.use(express.urlencoded({ extended: true, limit: '350mb' }));
+// Małe JSON-y mają niski limit. Duże pliki są parsowane dopiero po
+// uwierzytelnieniu na konkretnych endpointach uploadu.
+app.use(express.urlencoded({ extended: true, limit: '64kb' }));
+app.use((req, res, next) => {
+  const isLargeUpload =
+    req.method === 'POST' &&
+    (
+      req.path === '/api/login' ||
+      req.path === '/api/gallery/chunk' ||
+      req.path === '/api/gallery' ||
+      /^\/api\/timing-results\/\d+\/video$/.test(req.path)
+    );
+  if (isLargeUpload) return next();
+  return express.json({ limit: '8mb' })(req, res, next);
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 
@@ -1266,7 +1279,7 @@ async function processEventAttendanceReminders() {
 // LOGIN
 // ======================================================
 
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', express.json({ limit: '16kb' }), async (req, res) => {
   try {
     const role = normRole(req.body.role);
 
@@ -1575,7 +1588,7 @@ app.delete('/api/training-videos/:id', auth, staff, async (req,res) => {
   } catch(e) { console.error('Błąd usuwania filmu:',e);res.status(500).json({error:'Nie udało się usunąć filmu.'}); }
 });
 
-app.post('/api/timing-results/:id/video', auth, staff, async (req,res) => {
+app.post('/api/timing-results/:id/video', auth, staff, express.json({ limit: '85mb' }), async (req,res) => {
   try {
     const id=Number(req.params.id);
     const fileName=String(req.body?.file_name||'nagranie.mp4').trim().slice(0,180);
@@ -2065,7 +2078,7 @@ app.get('/api/gallery/:id/protected-file', auth, async (req,res) => {
 });
 
 // Wysyłanie galerii małymi częściami — działa stabilniej na iPhone i Androidzie.
-app.post('/api/gallery/chunk', auth, staff, async (req,res) => {
+app.post('/api/gallery/chunk', auth, staff, express.json({ limit: '8mb' }), async (req,res) => {
   try {
     const uploadId=String(req.body?.upload_id||'');
     const chunkIndex=Number(req.body?.chunk_index);
@@ -2150,7 +2163,7 @@ app.delete('/api/gallery/upload/:uploadId', auth, staff, async (req,res) => {
   }
 });
 
-app.post('/api/gallery', auth, staff, async (req, res) => {
+app.post('/api/gallery', auth, staff, express.json({ limit: '340mb' }), async (req, res) => {
   try {
     const b = req.body || {};
     const category = String(b.category || '');
