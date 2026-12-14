@@ -474,6 +474,8 @@ async function initDb() {
       member_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS role TEXT;
+    UPDATE push_subscriptions SET role='member' WHERE member_id IS NOT NULL AND role IS NULL;
 
     CREATE TABLE IF NOT EXISTS event_reminders (
       id SERIAL PRIMARY KEY,
@@ -1009,7 +1011,7 @@ async function sendPushToStaff(payload) {
     `
     SELECT id, endpoint, subscription
     FROM push_subscriptions
-    WHERE member_id IS NULL
+    WHERE role IN ('guardian','admin')
     `
   );
 
@@ -5163,15 +5165,16 @@ app.post(
       await pool.query(
         `
         INSERT INTO push_subscriptions
-        (endpoint,subscription,member_id)
-        VALUES($1,$2::jsonb,$3)
+        (endpoint,subscription,member_id,role)
+        VALUES($1,$2::jsonb,$3,$4)
         ON CONFLICT(endpoint)
         DO UPDATE SET
           subscription=EXCLUDED.subscription,
           member_id=COALESCE(
             EXCLUDED.member_id,
             push_subscriptions.member_id
-          )
+          ),
+          role=EXCLUDED.role
         `,
         [
           endpoint,
@@ -5179,7 +5182,8 @@ app.post(
           Number.isInteger(memberId) &&
           memberId > 0
             ? memberId
-            : null
+            : null,
+          req.role
         ]
       );
 
