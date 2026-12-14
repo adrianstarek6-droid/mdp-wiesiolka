@@ -4572,10 +4572,12 @@ app.post('/api/quizzes/:id/submit', auth, async (req,res) => {
   try {
     const quizId=Number(req.params.id), memberId=Number(req.memberId);
     const submitted=Array.isArray(req.body?.answers)?req.body.answers:[];
-    const q=await pool.query('SELECT id,title,questions,active FROM quizzes WHERE id=$1',[quizId]);
+    const q=await pool.query('SELECT id,title,questions,questions_per_round,active FROM quizzes WHERE id=$1',[quizId]);
     if (!q.rowCount || !q.rows[0].active) return res.status(404).json({error:'Ten quiz nie jest już dostępny.'});
     const quiz=q.rows[0], poolQuestions=Array.isArray(quiz.questions)?quiz.questions:[];
     if (!submitted.length) return res.status(400).json({error:'Quiz nie zawiera pytań.'});
+    const expectedCount=Math.max(1,Math.min(Number(quiz.questions_per_round)||10,poolQuestions.length));
+    if (submitted.length !== expectedCount) return res.status(400).json({error:'Nie przesłano kompletu odpowiedzi do quizu.'});
     const byId=new Map(poolQuestions.map((x,i)=>[String(x.id||`q${i+1}`),x]));
     const normalized=submitted.map(a=>({questionId:String(a.questionId||''),answerIndex:Number(a.answerIndex)}));
     const ids=new Set();
