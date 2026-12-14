@@ -4642,7 +4642,7 @@ app.get(
 app.put(
   '/api/newspaper-history/:id',
   auth,
-  adminOnly,
+  staff,
   async (req, res) => {
     try {
       const id = Number(req.params.id);
