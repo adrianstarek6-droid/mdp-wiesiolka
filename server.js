@@ -7,6 +7,7 @@ const { S3Client, PutObjectCommand, HeadObjectCommand, HeadBucketCommand, GetObj
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 
 const videoStorageBucket = process.env.MDP_VIDEO_BUCKET || 'mdp-training-videos';
@@ -60,8 +61,8 @@ const pool = new Pool({
     : false
 });
 
-const GUARDIAN_CODE = process.env.GUARDIAN_CODE || '9982018';
-const ADMIN_CODE = process.env.ADMIN_CODE || '0000';
+const GUARDIAN_CODE = process.env.GUARDIAN_CODE || '';
+const ADMIN_CODE = process.env.ADMIN_CODE || '';
 
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
@@ -212,6 +213,54 @@ function groupJson(row, members = []) {
 // AUTH
 // ======================================================
 
+// Ograniczamy wyłącznie nieudane próby. Poprawne logowanie i
+// zwykłe korzystanie z aplikacji nie zużywa limitu.
+const failedAuthAttempts = new Map();
+const AUTH_FAILURE_LIMIT = 12;
+const AUTH_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+function authThrottleKey(req, role) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  return `${ip}:${role || 'unknown'}`;
+}
+
+function isAuthThrottled(req, res, role) {
+  const key = authThrottleKey(req, role);
+  const entry = failedAuthAttempts.get(key);
+  if (!entry) return false;
+  if (Date.now() >= entry.resetAt) {
+    failedAuthAttempts.delete(key);
+    return false;
+  }
+  if (entry.count < AUTH_FAILURE_LIMIT) return false;
+  const retryAfter = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
+  res.set('Retry-After', String(retryAfter));
+  res.status(429).json({ error: 'Zbyt wiele nieudanych prób. Spróbuj ponownie za kilka minut.' });
+  return true;
+}
+
+function recordAuthFailure(req, role) {
+  const key = authThrottleKey(req, role);
+  const now = Date.now();
+  const entry = failedAuthAttempts.get(key);
+  if (!entry || now >= entry.resetAt) {
+    failedAuthAttempts.set(key, { count: 1, resetAt: now + AUTH_FAILURE_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+  // Ochrona pamięci procesu przy nietypowym ruchu z wielu adresów.
+  if (failedAuthAttempts.size > 10000) {
+    for (const [storedKey, storedEntry] of failedAuthAttempts) {
+      if (now >= storedEntry.resetAt) failedAuthAttempts.delete(storedKey);
+      if (failedAuthAttempts.size <= 8000) break;
+    }
+  }
+}
+
+function clearAuthFailures(req, role) {
+  failedAuthAttempts.delete(authThrottleKey(req, role));
+}
+
 async function auth(req, res, next) {
   const role = normRole(req.headers['x-role']);
 
@@ -230,13 +279,17 @@ async function auth(req, res, next) {
   req.role = role;
   req.memberId = memberId;
 
+  if (isAuthThrottled(req, res, role)) return;
+
   try {
-    if (role === 'admin' && code === ADMIN_CODE) {
+    if (role === 'admin' && ADMIN_CODE && code === ADMIN_CODE) {
+      clearAuthFailures(req, role);
       req.authenticated = true;
       return next();
     }
 
-    if (role === 'guardian' && code === GUARDIAN_CODE) {
+    if (role === 'guardian' && GUARDIAN_CODE && code === GUARDIAN_CODE) {
+      clearAuthFailures(req, role);
       req.authenticated = true;
       return next();
     }
@@ -262,17 +315,20 @@ async function auth(req, res, next) {
         !r.rows[0] ||
         r.rows[0].code_hash !== hashCode(code)
       ) {
+        recordAuthFailure(req, role);
         return res.status(401).json({
           error: 'Nieprawidłowe dane logowania.'
         });
       }
 
+      clearAuthFailures(req, role);
       req.member = r.rows[0];
       req.authenticated = true;
 
       return next();
     }
 
+    recordAuthFailure(req, role);
     return res.status(401).json({
       error: 'Brak autoryzacji.'
     });
@@ -1221,13 +1277,17 @@ app.post('/api/login', async (req, res) => {
       ''
     );
 
-    if (role === 'admin' && code === ADMIN_CODE) {
+    if (isAuthThrottled(req, res, role)) return;
+
+    if (role === 'admin' && ADMIN_CODE && code === ADMIN_CODE) {
+      clearAuthFailures(req, role);
       return res.json({
         role: 'admin'
       });
     }
 
-    if (role === 'guardian' && code === GUARDIAN_CODE) {
+    if (role === 'guardian' && GUARDIAN_CODE && code === GUARDIAN_CODE) {
+      clearAuthFailures(req, role);
       return res.json({
         role: 'guardian'
       });
@@ -1253,11 +1313,13 @@ app.post('/api/login', async (req, res) => {
       const m = r.rows[0];
 
       if (!m) {
+        recordAuthFailure(req, role);
         return res.status(401).json({
           error: 'Nieprawidłowy kod członka.'
         });
       }
 
+      clearAuthFailures(req, role);
       return res.json({
         role: 'member',
         memberId: m.id,
@@ -1274,6 +1336,7 @@ app.post('/api/login', async (req, res) => {
       });
     }
 
+    recordAuthFailure(req, role);
     return res.status(401).json({
       error: 'Nieprawidłowe dane logowania.'
     });
