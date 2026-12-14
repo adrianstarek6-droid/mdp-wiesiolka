@@ -998,6 +998,40 @@ async function sendPushToAll(payload) {
   }
 }
 
+async function sendPushToStaff(payload) {
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+    return;
+  }
+
+  // Subskrypcje kont member są zawsze przypisane do member_id.
+  // Konta guardian/admin zapisują subskrypcję bez member_id.
+  const r = await pool.query(
+    `
+    SELECT id, endpoint, subscription
+    FROM push_subscriptions
+    WHERE member_id IS NULL
+    `
+  );
+
+  for (const s of r.rows) {
+    try {
+      await webpush.sendNotification(
+        s.subscription,
+        JSON.stringify(payload)
+      );
+    } catch (e) {
+      if (e.statusCode === 404 || e.statusCode === 410) {
+        await pool.query(
+          'DELETE FROM push_subscriptions WHERE id=$1',
+          [s.id]
+        );
+      } else {
+        console.error('Błąd push do kadry MDP:', e);
+      }
+    }
+  }
+}
+
 async function sendPushToMember(memberId, payload) {
   if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
     return;
@@ -2659,7 +2693,7 @@ app.post(
       );
 
       try {
-        await sendPushToAll({
+        await sendPushToStaff({
           title: 'Nowe zgłoszenie od członka',
           body: `${memberName}: ${type}`
         });
