@@ -74,36 +74,3 @@ jobs:
             package-lock.json
           if-no-files-found: warn
           retention-days: 7
-
-  sync-lockfile:
-    needs: audit
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout pull request branch
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Download verified lockfile
-        uses: actions/download-artifact@v4
-        with:
-          name: dependency-audit-${{ github.run_id }}
-          path: .
-
-      - name: Commit reproducible lockfile
-        run: |
-          test -s package-lock.json
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          if git diff --cached --quiet; then
-            echo "Lockfile is already current."
-          else
-            git commit -m "Add reproducible npm dependency lockfile"
-            git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
-          fi
