@@ -4845,6 +4845,8 @@ function renderSelectionBoard(){
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div class="eyebrow">PROPOZYCJA SKŁADU</div><h3 style="margin:4px 0">'+title+'</h3></div><span class="badge">'+chosen.length+'/5 osób</span></div>'+
       '<p class="muted" style="font-size:12px;margin:5px 0 10px">'+subtitle+'</p>'+rows+summary+reserveHtml+'</section>';
   };
+  // renderGroup wypełnia rankingByGender, więc musi wykonać się przed tworzeniem drużyn.
+  const renderedGroups=groups.map(renderGroup).join("");
   const femaleRanking=[...(rankingByGender.female||[])];
   const maleRanking=[...(rankingByGender.male||[])];
   const teams=
@@ -4858,7 +4860,7 @@ function renderSelectionBoard(){
   const femaleCount=rankingByGender.female?.length||0;
   const maleCount=rankingByGender.male?.length||0;
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
-    groups.map(renderGroup).join("")+teams+
+    renderedGroups+teams+
     (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
     '<p class="selection-live-note">Składy i ranking są sortowane od najszybszego najlepszego biegu do najwolniejszego. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
