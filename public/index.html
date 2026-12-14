@@ -2999,6 +2999,12 @@ function renderProfile(){
     $("memberProfileArea").innerHTML="";
     $("staffProfileArea").innerHTML=`
       <div class="card">
+        <h3>🔔 Powiadomienia</h3>
+        <p class="muted">Włącz powiadomienia na tym urządzeniu, aby otrzymywać ogłoszenia i zgłoszenia wymagające reakcji kadry.</p>
+        <div id="pushStatus" class="muted" style="margin-bottom:10px">Sprawdzanie...</div>
+        <button id="pushButton" class="btn red" type="button" onclick="enablePushNotifications()">🔔 Włącz powiadomienia</button>
+      </div>
+      <div class="card">
         <h3>Panel ${escapeHtml(roleName(state.role))}</h3>
         <p class="muted">${state.role==="admin"?"Masz pełny dostęp do ustawień drużyny, kont członków, quizów i kolportażu.":"Możesz prowadzić zbiórki, sprawdzać obecność całej drużyny i obsługiwać zgłoszenia. Ustawienia kont i funkcje administratora są niedostępne."}</p>
         <button class="btn red" onclick="openScreen('manageScreen')">Otwórz panel zarządzania</button>
@@ -3022,12 +3028,13 @@ function renderProfile(){
         <button class="btn red" type="button" onclick="showAnnualAttendance()">📊 Pokaż frekwencję</button>
       </div>`;
     loadGeneralStats();
+    updatePushStatus();
     Promise.all([loadStaffMemberRecords(),loadStaffUniformRecords()]).then(()=>renderStaffMembersArea());
   }
 }
 
 async function updatePushStatus(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   const status=$("pushStatus");
   const button=$("pushButton");
   if(!status || !button) return;
@@ -3065,7 +3072,7 @@ async function updatePushStatus(){
 }
 
 async function enablePushNotifications(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   const button=$("pushButton");
   if(button){button.disabled=true;button.textContent="⏳ Włączanie...";}
   try{
@@ -3082,7 +3089,7 @@ async function enablePushNotifications(){
 }
 
 async function loadMyStats(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   try{
     const data=await api(`/api/member-stats/${encodeURIComponent(state.memberId)}`);
 
@@ -5136,7 +5143,7 @@ async function loadProfileInsights(){
 }
 
 async function ensurePushSubscription(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   if(!( "serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   try{
     const permission=Notification.permission==="granted" ? "granted" : await Notification.requestPermission();
