@@ -54,11 +54,10 @@ function videoStorageDiagnostic(stage) {
   return config;
 }
 
+// Pozostawiamy obsługę TLS sterownikowi pg i sslmode z DATABASE_URL.
+// Nie wyłączamy weryfikacji certyfikatu serwera.
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL
-    ? { rejectUnauthorized: false }
-    : false
+  connectionString: process.env.DATABASE_URL
 });
 
 const GUARDIAN_CODE = process.env.GUARDIAN_CODE || '';
