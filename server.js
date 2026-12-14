@@ -334,7 +334,10 @@ async function auth(req, res, next) {
       }
 
       clearAuthFailures(req, role);
+      // Nigdy nie ufamy identyfikatorowi członka przesłanemu w nagłówku.
+      // Po weryfikacji kodu używamy wyłącznie ID rekordu zwróconego przez bazę.
       req.member = r.rows[0];
+      req.memberId = String(r.rows[0].id);
       req.authenticated = true;
 
       return next();
