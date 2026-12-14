@@ -3089,7 +3089,7 @@ async function enablePushNotifications(){
 }
 
 async function loadMyStats(){
-  if(!["member","guardian","admin"].includes(state.role)) return;
+  if(state.role!=="member") return;
   try{
     const data=await api(`/api/member-stats/${encodeURIComponent(state.memberId)}`);
 
