@@ -30,7 +30,7 @@ jobs:
           from pathlib import Path
 
           html = Path("public/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script\\b[^>]*>([\\s\\S]*?)</script\\s*>", html, flags=re.IGNORECASE)
+          scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script\s*>", html, flags=re.IGNORECASE)
           inline = [script for script in scripts if script.strip()]
           if len(inline) != 1:
               raise SystemExit(f"Expected one inline application script, found {len(inline)}")
