@@ -3057,6 +3057,7 @@ async function updatePushStatus(){
     const registration=await navigator.serviceWorker.ready;
     const subscription=await registration.pushManager.getSubscription();
     if(permission==="granted" && subscription){
+      await ensurePushSubscription();
       status.textContent="🟢 Powiadomienia są włączone.";
       button.textContent="🔔 Powiadomienia włączone";
       button.disabled=true;
