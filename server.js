@@ -60,8 +60,8 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL
 });
 
-const GUARDIAN_CODE = process.env.GUARDIAN_CODE || '9982018';
-const ADMIN_CODE = process.env.ADMIN_CODE || '0000';
+const GUARDIAN_CODE = process.env.GUARDIAN_CODE || '';
+const ADMIN_CODE = process.env.ADMIN_CODE || '';
 
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
