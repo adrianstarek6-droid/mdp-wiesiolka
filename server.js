@@ -2892,6 +2892,34 @@ app.post(
   }
 );
 
+app.put('/api/members/:id/gender', auth, staff, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const gender = String(req.body?.gender ?? '').trim();
+    if (!Number.isInteger(id) || id < 1) {
+      return res.status(400).json({error: 'Nieprawidłowy identyfikator członka.'});
+    }
+    if (!['', 'female', 'male'].includes(gender)) {
+      return res.status(400).json({error: 'Wybierz kategorię dziewczyna/chłopak.'});
+    }
+    const result = await pool.query(
+      `UPDATE members
+       SET gender=$1
+       WHERE id=$2 AND archived_at IS NULL
+         AND (role='member' OR role IS NULL)
+       RETURNING id, gender`,
+      [gender, id]
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({error: 'Nie znaleziono aktywnego członka MDP.'});
+    }
+    res.json({ok: true, member: result.rows[0]});
+  } catch (e) {
+    console.error('Błąd aktualizacji kategorii zawodnika:', e);
+    res.status(500).json({error: 'Nie udało się zapisać kategorii zawodnika.'});
+  }
+});
+
 app.put(
   '/api/members/:id',
   auth,
