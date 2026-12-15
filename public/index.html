@@ -4590,10 +4590,20 @@ async function loadTimingResults(){
   if(timingResultsLoading)return;
   timingResultsLoading=true;
   try{
-    const data=await api("/api/timing-results");
-    timingResults=Array.isArray(data?.results)?data.results:[];
-    try{
-      const squadData=await api("/api/competition-squads");
+    // Historia pomiarów i dane składów są pobierane niezależnie.
+    // Błąd jednego endpointu nie może blokować propozycji drużyn z drugiego.
+    const [timingResult,squadResult]=await Promise.allSettled([
+      api("/api/timing-results"),
+      api("/api/competition-squads")
+    ]);
+    let timingLoadError="";
+    if(timingResult.status==="fulfilled"){
+      timingResults=Array.isArray(timingResult.value?.results)?timingResult.value.results:[];
+    }else{
+      timingLoadError=timingResult.reason?.message||"Nie udało się pobrać historii pomiarów.";
+    }
+    if(squadResult.status==="fulfilled"){
+      const squadData=squadResult.value;
       squadMembers=Array.isArray(squadData?.members)?squadData.members:[];
       const exerciseCounts=new Map();
       for(const member of squadMembers){
@@ -4611,13 +4621,15 @@ async function loadTimingResults(){
       }
       squadDataLoaded=true;
       squadLoadError="";
-    }catch(squadError){
+    }else{
       squadDataLoaded=false;
-      squadLoadError=squadError.message||"Nie udało się pobrać danych składów.";
+      squadLoadError=squadResult.reason?.message||"Nie udało się pobrać danych składów.";
     }
     renderTimingResults();
-  }catch(e){
-    $("timingHistory").innerHTML=`<div class="empty">Nie udało się pobrać wyników: ${escapeHtml(e.message)}</div>`;
+    if(timingLoadError){
+      const history=$("timingHistory");
+      if(history)history.insertAdjacentHTML("afterbegin",'<div class="empty">Historia pomiarów jest chwilowo niedostępna: '+escapeHtml(timingLoadError)+'</div>');
+    }
   }finally{
     timingResultsLoading=false;
   }
