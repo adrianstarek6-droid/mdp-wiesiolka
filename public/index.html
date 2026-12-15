@@ -2597,7 +2597,7 @@ function renderGallery(){
     '<div class="field"><label for="galleryTitle">Tytuł (opcjonalnie)</label><input id="galleryTitle" maxlength="120" placeholder="Np. Zbiórka i ćwiczenia bojowe"></div>'+
     '<div class="field"><label for="galleryCaption">Opis (opcjonalnie)</label><textarea id="galleryCaption" maxlength="500" rows="2" placeholder="Krótki opis materiałów…"></textarea></div>'+
     (galleryCategory==="events"?'<div class="field"><label for="galleryUploadEvent">Przypisz do konkretnej zbiórki</label><select id="galleryUploadEvent"><option value="">Bez przypisania do zbiórki</option>'+eventOptions+'</select><div class="gallery-file-hint">Wybierz wydarzenie z kalendarza. Zdjęcia i filmy pojawią się w jego albumie.</div></div>':'')+
-    '<div class="field"><label for="galleryFile">Wybierz zdjęcia lub filmy</label><input id="galleryFile" type="file" multiple accept="image/*,video/*" onchange="updateGalleryFileSelection()" required><div class="gallery-file-hint">Możesz zaznaczyć wiele zdjęć i filmów jednocześnie. Maksymalnie 700 MB na plik.</div><div id="gallerySelectedFiles" class="gallery-file-hint" aria-live="polite">Nie wybrano jeszcze plików.</div></div>'+
+    '<div class="field"><label for="galleryFile">Wybierz zdjęcia lub filmy</label><input id="galleryFile" type="file" multiple accept="image/*,video/*" onchange="updateGalleryFileSelection()" required><div class="gallery-file-hint">Możesz zaznaczyć wiele zdjęć i filmów jednocześnie. Maksymalnie 1 GB na plik.</div><div id="gallerySelectedFiles" class="gallery-file-hint" aria-live="polite">Nie wybrano jeszcze plików.</div></div>'+
     '<label class="field" style="display:flex;align-items:flex-start;gap:10px"><input id="galleryProtectVideos" type="checkbox" style="width:auto;margin-top:3px"><span><b>🔒 Zabezpiecz wybrane filmy</b><small class="gallery-file-hint" style="display:block">Dotyczy tylko filmów z tego wysyłania. Dostęp po zalogowaniu, bez przycisku pobierania.</small></span></label>'+
     '<button class="btn red" id="galleryUploadBtn" type="submit">⬆️ Dodaj do galerii</button><div id="galleryUploadProgress" class="gallery-progress"></div></form></details>'
   ):"";
@@ -2710,7 +2710,7 @@ async function uploadGalleryMedia(event){
   if(invalid){toast("Nieobsługiwany format: "+invalid.file.name,"error");return;}
   if(btn){btn.disabled=true;btn.textContent="Wysyłanie…";}
   let done=0;const errors=[];
-  const chunkSize=3*1024*1024;
+  const chunkSize=8*1024*1024;
   const makeId=()=>window.crypto?.randomUUID?window.crypto.randomUUID():("xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16);}));
   const blobToBase64=blob=>new Promise((resolve,reject)=>{
     const reader=new FileReader();
@@ -2730,10 +2730,19 @@ async function uploadGalleryMedia(event){
   try{
     for(let i=0;i<prepared.length;i++){
       const item=prepared[i],file=item.file;
-      const uploadId=makeId(),chunkCount=Math.ceil(file.size/chunkSize);
+      let uploadId=makeId();const chunkCount=Math.ceil(file.size/chunkSize);
       const protectThisVideo=$("galleryProtectVideos")?.checked===true&&item.mime.startsWith("video/");
-      if(file.size>700*1024*1024)throw new Error("Plik "+file.name+" przekracza techniczny limit 700 MB.");
+      if(file.size>1024*1024*1024)throw new Error("Plik "+file.name+" przekracza limit 1 GB.");
       try{
+        const init=await api("/api/gallery/upload/init",{method:"POST",body:JSON.stringify({
+          upload_id:uploadId,file_size:file.size,category:galleryCategory,
+          title:$("galleryTitle")?.value||"",caption:$("galleryCaption")?.value||"",
+          event_id:galleryCategory==="events"?($("galleryUploadEvent")?.value||null):null,
+          file_name:file.name,mime_type:item.mime,is_protected:protectThisVideo
+        })});
+        uploadId=String(init.upload_id||uploadId);
+        if(Number(init.chunk_size)!==chunkSize||Number(init.chunk_count)!==chunkCount)
+          throw new Error("Serwer zwrócił niezgodne parametry wysyłania.");
         for(let index=0;index<chunkCount;index++){
           const from=index*chunkSize,to=Math.min(file.size,from+chunkSize);
           const data=await blobToBase64(file.slice(from,to));
@@ -2744,10 +2753,7 @@ async function uploadGalleryMedia(event){
         }
         if(progress)progress.textContent="Zapisywanie "+file.name+"…";
         await api("/api/gallery/finalize",{method:"POST",body:JSON.stringify({
-          upload_id:uploadId,chunk_count:chunkCount,file_size:file.size,category:galleryCategory,
-          title:$("galleryTitle")?.value||"",caption:$("galleryCaption")?.value||"",
-          event_id:galleryCategory==="events"?($("galleryUploadEvent")?.value||null):null,
-          file_name:file.name,mime_type:item.mime,is_protected:protectThisVideo
+          upload_id:uploadId,chunk_count:chunkCount,file_size:file.size
         })});
         done++;
         if(progress)progress.textContent="Dodano "+done+" z "+files.length+" plików.";
