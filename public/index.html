@@ -5420,7 +5420,7 @@ async function loadTrainingCenter(){
     const goals=Array.isArray(data.goals)?data.goals:[],logs=Array.isArray(data.logs)?data.logs:[];
     const results=Array.isArray(timing.results)?timing.results:[];
     const activeGoals=goals.filter(g=>g.status==="active"),valid=results.filter(r=>r.valid!==false&&r.valid!==0);
-    const times=valid.map(r=>Number(r.time_ms)).filter(Number.isFinite);
+    const times=valid.map(timingFinalMs).filter(Number.isFinite);
     const best=times.length?Math.min(...times):null;
     const avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null;
     summary.innerHTML=`<div class="stats">
@@ -5458,9 +5458,9 @@ async function loadTrainingCenter(){
     }).join(""):'<div class="empty">Dziennik jest pusty. Zapisz pierwsze ćwiczenie, aby rozpocząć historię.</div>';
     if(staff){
       const grouped=results.reduce((map,r)=>{const n=`${r.first_name||""} ${r.last_name||""}`.trim()||"Członek MDP";(map[n]??=[]).push(r);return map;},{});
-      resultsRoot.innerHTML=Object.entries(grouped).map(([name,list])=>`<div class="card" style="margin-bottom:8px"><b>${escapeHtml(name)}</b>${list.slice(0,3).map(r=>`<div class="calendar-event-row"><span>${escapeHtml(r.exercise)} <small class="muted">${escapeHtml(formatCreated(r.created_at))}</small></span><strong>${formatTiming(r.time_ms)}</strong></div>`).join("")}</div>`).join("")||'<div class="empty">Nie ma jeszcze pomiarów stoperem.</div>';
+      resultsRoot.innerHTML=Object.entries(grouped).map(([name,list])=>`<div class="card" style="margin-bottom:8px"><b>${escapeHtml(name)}</b>${list.slice(0,3).map(r=>`<div class="calendar-event-row"><span>${escapeHtml(r.exercise)} <small class="muted">${escapeHtml(formatCreated(r.created_at))}</small></span><strong>${formatTiming(timingFinalMs(r))}</strong></div>`).join("")}</div>`).join("")||'<div class="empty">Nie ma jeszcze pomiarów stoperem.</div>';
     }else{
-      resultsRoot.innerHTML=results.slice(0,5).map(r=>`<div class="card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escapeHtml(r.exercise)}</b><strong>${formatTiming(r.time_ms)}</strong></div><div class="muted">${escapeHtml(formatCreated(r.created_at))} · błędy: ${Number(r.errors)||0}</div>${Array.isArray(r.splits)&&r.splits.length?`<div class="muted">Międzyczasy: ${r.splits.length}</div>`:""}</div>`).join("")||'<div class="empty">Nie ma jeszcze zapisanych pomiarów.</div>';
+      resultsRoot.innerHTML=results.slice(0,5).map(r=>`<div class="card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escapeHtml(r.exercise)}</b><strong>${formatTiming(timingFinalMs(r))}</strong></div><div class="muted">${escapeHtml(formatCreated(r.created_at))} · błędy: ${Number(r.errors)||0}</div>${Array.isArray(r.splits)&&r.splits.length?`<div class="muted">Międzyczasy: ${r.splits.length}</div>`:""}</div>`).join("")||'<div class="empty">Nie ma jeszcze zapisanych pomiarów.</div>';
     }
   }catch(e){
     summary.innerHTML=`<div class="empty">${escapeHtml(e.message)}</div>`;
