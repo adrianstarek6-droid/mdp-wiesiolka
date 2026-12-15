@@ -2325,7 +2325,7 @@ app.post('/api/gallery/upload/init', auth, staff, async (req,res) => {
       return res.status(413).json({error:'Plik może mieć maksymalnie 1 GB.'});
     if(!['training','events'].includes(category))
       return res.status(400).json({error:'Wybierz prawidłowy album galerii.'});
-    if(!/^(image\\/(jpeg|png|webp|gif|heic|heif|avif)|video\\/(mp4|webm|quicktime))$/.test(mimeType))
+    if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|webm|quicktime))$/.test(mimeType))
       return res.status(400).json({error:'Dozwolone są zdjęcia oraz filmy MP4, WebM i MOV.'});
     if(isProtected&&!mimeType.startsWith('video/'))
       return res.status(400).json({error:'Ochronę można włączyć tylko dla filmów.'});
