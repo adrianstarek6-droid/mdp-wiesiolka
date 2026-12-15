@@ -4518,6 +4518,7 @@ let timingInterval = null;
 let timingSplits = [];
 let timingResults = [];
 let squadMembers = [];
+let selectedSquadExercise = "";
 let squadDataLoaded = false;
 let squadLoadError = "";
 let selectedTimingMemberId = null;
@@ -4594,6 +4595,20 @@ async function loadTimingResults(){
     try{
       const squadData=await api("/api/competition-squads");
       squadMembers=Array.isArray(squadData?.members)?squadData.members:[];
+      const exerciseCounts=new Map();
+      for(const member of squadMembers){
+        const attempts=Array.isArray(member.attempts)?member.attempts:[];
+        for(const attempt of attempts){
+          const exercise=String(attempt.exercise||"").trim();
+          if(!exercise||attempt.valid===false||attempt.valid===0||!Number.isFinite(timingFinalMs(attempt)))continue;
+          exerciseCounts.set(exercise,(exerciseCounts.get(exercise)||0)+1);
+        }
+      }
+      const availableExercises=[...exerciseCounts.keys()];
+      if(!availableExercises.includes(selectedSquadExercise)){
+        selectedSquadExercise=[...exerciseCounts.entries()]
+          .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"pl"))[0]?.[0]||"";
+      }
       squadDataLoaded=true;
       squadLoadError="";
     }catch(squadError){
@@ -4742,6 +4757,11 @@ function renderTimingResults(){
 
 
 
+function selectSquadExercise(value){
+  selectedSquadExercise=String(value||"").trim();
+  renderSelectionBoard();
+}
+
 function renderSelectionBoard(){
   const root=$("selectionBoard");
   if(!root)return;
@@ -4776,7 +4796,10 @@ function renderSelectionBoard(){
   const statsFor=member=>{
     const all=attempts.filter(r=>Number(r.member_id)===Number(member.id))
       .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-    const validRows=all.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
+    const competitionAttempts=selectedSquadExercise
+      ?all.filter(r=>String(r.exercise||"").trim()===selectedSquadExercise)
+      :all;
+    const validRows=competitionAttempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
     const times=validRows.map(timingFinalMs);
     const avg=times.length?times.reduce((sum,t)=>sum+t,0)/times.length:null;
     const best=times.length?Math.min(...times):null;
@@ -4854,11 +4877,17 @@ function renderSelectionBoard(){
       '<p class="muted" style="font-size:12px;margin:5px 0 10px">'+subtitle+'</p>'+rows+summary+reserveHtml+'</section>';
   };
   // renderGroup wypełnia rankingByGender, więc musi wykonać się przed tworzeniem drużyn.
+  const exerciseNames=[...new Set(attempts.map(r=>String(r.exercise||"").trim()).filter(Boolean))]
+    .sort((a,b)=>a.localeCompare(b,"pl"));
+  const exerciseOptions=exerciseNames.map(name=>'<option value="'+escapeHtml(name)+'" '+(name===selectedSquadExercise?'selected':'')+'>'+escapeHtml(name)+'</option>').join("");
+  const exercisePicker='<div class="card" style="margin:12px 0"><div class="field" style="margin:0"><label for="squadExerciseFilter">Konkurencja używana do rankingu i proponowania składów</label><select id="squadExerciseFilter" onchange="selectSquadExercise(this.value)">'+
+    (exerciseNames.length?exerciseOptions:'<option value="">Brak zapisanych konkurencji</option>')+
+    '</select><small class="muted">Czasy z różnych konkurencji nie są ze sobą porównywane. Zmiana wyboru odświeża ranking i propozycje drużyn.</small></div></div>';
   const renderedGroups=groups.map(renderGroup).join("");
   const femaleRanking=[...(rankingByGender.female||[])];
   const maleRanking=[...(rankingByGender.male||[])];
   const teams=
-    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Składy są ustawiane według najlepszego pojedynczego ważnego biegu (najszybszy czas), a osoby bez wyników trafiają na koniec. Skład aktualizuje się po każdym nowym lub unieważnionym pomiarze.</p></div>'+
+    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Składy są ustawiane według najlepszego pojedynczego ważnego biegu w wybranej konkurencji, a osoby bez pomiarów w tej konkurencji trafiają na koniec.</p></div>'+
     teamCard("Drużyna męska","Pierwsza piątka chłopaków według najszybszego pojedynczego biegu.",maleRanking,"#4388d8")+
     teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt według najszybszego pojedynczego biegu.",femaleRanking,"#d94c78")+
     teamCard("Drużyna damska 2","Kolejne pięć dziewcząt według najlepszego biegu — bez powtarzania zawodniczek z pierwszego składu.",femaleRanking.slice(5),"#a66cff")+
@@ -4868,7 +4897,7 @@ function renderSelectionBoard(){
   const femaleCount=rankingByGender.female?.length||0;
   const maleCount=rankingByGender.male?.length||0;
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
-    renderedGroups+teams+
+    exercisePicker+renderedGroups+teams+
     (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
     '<p class="selection-live-note">Składy i ranking są sortowane od najszybszego najlepszego biegu do najwolniejszego. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
