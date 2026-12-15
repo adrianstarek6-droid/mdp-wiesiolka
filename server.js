@@ -2105,6 +2105,36 @@ async function streamGalleryS3Object(req,res,objectKey,options={}) {
   res.end(bytes);
 }
 
+async function cleanupExpiredGalleryUploads() {
+  const s3=getVideoS3();
+  if(!s3)return;
+  try {
+    const stale=await pool.query(
+      "SELECT upload_id,object_key,s3_upload_id FROM mdp_gallery_upload_sessions WHERE created_at < NOW() - INTERVAL '24 hours' ORDER BY created_at LIMIT 100"
+    );
+    for(const session of stale.rows) {
+      try {
+        const media=await pool.query('SELECT id FROM mdp_gallery_media WHERE object_key=$1',[session.object_key]);
+        if(!media.rowCount) {
+          await s3.send(new AbortMultipartUploadCommand({
+            Bucket:videoStorageBucket,
+            Key:session.object_key,
+            UploadId:session.s3_upload_id
+          })).catch(error=>{
+            if(!['NoSuchUpload','NotFound'].includes(String(error?.name||error?.Code||'')))throw error;
+          });
+          await s3.send(new DeleteObjectCommand({Bucket:videoStorageBucket,Key:session.object_key}));
+        }
+        await pool.query('DELETE FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[session.upload_id]);
+      } catch(error) {
+        console.error('Galeria — czyszczenie starej sesji wysyłania:',error);
+      }
+    }
+  } catch(error) {
+    console.error('Galeria — nie udało się sprawdzić starych sesji wysyłania:',error);
+  }
+}
+
 async function finalizeS3GalleryUpload(req,res,session,client) {
   let objectCompleted=false;
   let committed=false;
@@ -5922,6 +5952,10 @@ initDb()
           `MDP Wiesiółka działa na porcie ${PORT}`
         )
     );
+
+    // Niedokończone wysyłania galerii starsze niż 24 godziny są sprzątane
+    // z magazynu obiektowego; zapisane materiały pozostają nietknięte.
+    cleanupExpiredGalleryUploads();
 
     // Sprawdzamy przypomnienia co minutę.
     // Samo przypomnienie może zostać wysłane
