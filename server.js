@@ -2339,7 +2339,7 @@ app.post('/api/gallery/upload/init', auth, staff, async (req,res) => {
   let objectKey=null;
   try {
     const b=req.body||{};
-    const uploadId=String(b.upload_id||'').toLowerCase();
+    const uploadId=crypto.randomUUID();
     const fileSize=Number(b.file_size);
     const category=String(b.category||'');
     const mimeType=String(b.mime_type||'').toLowerCase().trim();
@@ -2349,8 +2349,6 @@ app.post('/api/gallery/upload/init', auth, staff, async (req,res) => {
     const eventId=b.event_id?Number(b.event_id):null;
     const isProtected=b.is_protected===true;
     const chunkSize=8*1024*1024;
-    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(uploadId))
-      return res.status(400).json({error:'Nieprawidłowy identyfikator wysyłania.'});
     if(!Number.isSafeInteger(fileSize)||fileSize<1||fileSize>MAX_TRAINING_VIDEO_BYTES)
       return res.status(413).json({error:'Plik może mieć maksymalnie 1 GB.'});
     if(!['training','events'].includes(category))
