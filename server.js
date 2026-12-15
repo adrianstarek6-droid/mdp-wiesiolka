@@ -1043,7 +1043,8 @@ async function sendPushToMember(memberId, payload) {
     `
     SELECT id, endpoint, subscription
     FROM push_subscriptions
-    WHERE member_id=$1
+    WHERE role='member'
+      AND member_id=$1
     `,
     [memberId]
   );
@@ -5173,14 +5174,12 @@ app.post(
         });
       }
 
+      // Właściciel subskrypcji wynika wyłącznie z uwierzytelnionej roli.
+      // Dane memberId przesłane w body nie mogą przypisać subskrypcji do członka.
       const memberId =
         req.role === 'member'
           ? Number(req.member.id)
-          : (
-              s.memberId !== undefined
-                ? Number(s.memberId)
-                : null
-            );
+          : null;
 
       await pool.query(
         `
@@ -5190,10 +5189,7 @@ app.post(
         ON CONFLICT(endpoint)
         DO UPDATE SET
           subscription=EXCLUDED.subscription,
-          member_id=COALESCE(
-            EXCLUDED.member_id,
-            push_subscriptions.member_id
-          ),
+          member_id=EXCLUDED.member_id,
           role=EXCLUDED.role
         `,
         [
@@ -5251,12 +5247,29 @@ app.post(
   async (req, res) => {
     try {
       if (req.body?.endpoint) {
+        const memberId =
+          req.role === 'member'
+            ? Number(req.member.id)
+            : null;
+
         await pool.query(
           `
           DELETE FROM push_subscriptions
           WHERE endpoint=$1
+            AND (
+              (
+                $2='member'
+                AND role='member'
+                AND member_id=$3
+              )
+              OR (
+                $2 IN ('guardian','admin')
+                AND role IN ('guardian','admin')
+                AND member_id IS NULL
+              )
+            )
           `,
-          [req.body.endpoint]
+          [req.body.endpoint, req.role, memberId]
         );
       }
 
