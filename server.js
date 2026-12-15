@@ -2169,17 +2169,37 @@ app.post('/api/gallery/finalize', auth, staff, async (req,res) => {
       const event=await client.query('SELECT id FROM events WHERE id=$1',[eventId]);
       if(!event.rowCount)return res.status(404).json({error:'Wybrana zbiórka już nie istnieje.'});
     }
-    const count=await client.query('SELECT COUNT(*)::int AS count, COALESCE(SUM(length(chunk_data)),0)::bigint AS encoded_length FROM mdp_gallery_upload_chunks WHERE upload_id=$1',[uploadId]);
-    if(count.rows[0].count!==chunkCount)
-      return res.status(400).json({error:'Brakuje części pliku. Wysyłanie nie zostało zakończone.'});
+    const count=await client.query(`
+      SELECT COUNT(*)::int AS count,
+             COALESCE(MIN(chunk_index),-1)::int AS min_index,
+             COALESCE(MAX(chunk_index),-1)::int AS max_index,
+             COALESCE(SUM(length(chunk_data)),0)::bigint AS encoded_length,
+             COALESCE(SUM(length(chunk_data)-length(rtrim(chunk_data,'='))),0)::bigint AS padding_chars,
+             COUNT(*) FILTER (WHERE chunk_index < $2 - 1 AND RIGHT(chunk_data,1)='=')::int AS padded_nonfinal
+      FROM mdp_gallery_upload_chunks
+      WHERE upload_id=$1
+    `,[uploadId,chunkCount]);
+    const chunkStats=count.rows[0]||{};
+    const encodedLength=Number(chunkStats.encoded_length)||0;
+    const paddingChars=Number(chunkStats.padding_chars)||0;
+    const decodedFileSize=Math.floor(encodedLength*3/4)-paddingChars;
+    if(Number(chunkStats.count)!==chunkCount||Number(chunkStats.min_index)!==0||Number(chunkStats.max_index)!==chunkCount-1)
+      return res.status(400).json({error:'Brakuje części pliku lub kolejność części jest nieprawidłowa.'});
+    if(Number(chunkStats.padded_nonfinal)>0||!Number.isSafeInteger(decodedFileSize)||decodedFileSize!==fileSize)
+      return res.status(400).json({error:'Rozmiar lub kodowanie przesłanego pliku jest nieprawidłowe.'});
     await client.query('BEGIN');
     const inserted=await client.query(
       `INSERT INTO mdp_gallery_media(category,title,caption,file_name,mime_type,data_url,created_by,event_id,is_protected)
        SELECT $1,$2,$3,$4,$5,'data:'||$5||';base64,'||string_agg(chunk_data,'' ORDER BY chunk_index),$6,$7,$10
        FROM mdp_gallery_upload_chunks WHERE upload_id=$8
        HAVING COUNT(*)=$9
+          AND MIN(chunk_index)=0
+          AND MAX(chunk_index)=$9-1
+          AND COUNT(*) FILTER (WHERE chunk_index < $9 - 1 AND RIGHT(chunk_data,1)='=')=0
+          AND FLOOR(SUM(length(chunk_data))*3.0/4.0)
+              - SUM(length(chunk_data)-length(RTRIM(chunk_data,'=')))=$11
        RETURNING id,category,title,caption,file_name,mime_type,created_by,event_id,is_featured,is_protected,created_at`,
-      [category,title,caption,fileName,mimeType,String(req.firstName||req.name||req.role||'MDP').slice(0,100),eventId,uploadId,chunkCount,isProtected]
+      [category,title,caption,fileName,mimeType,String(req.firstName||req.name||req.role||'MDP').slice(0,100),eventId,uploadId,chunkCount,isProtected,fileSize]
     );
     if(!inserted.rowCount)throw new Error('Nie udało się złożyć wszystkich części pliku.');
     await client.query('DELETE FROM mdp_gallery_upload_chunks WHERE upload_id=$1',[uploadId]);
