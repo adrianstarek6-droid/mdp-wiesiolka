@@ -4920,7 +4920,7 @@ function renderSelectionBoard(){
       }).join("")+'</section>'
     :"";
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
-    exercisePicker+renderedGroups+teams+unassignedHtml+
+    exercisePicker+unassignedHtml+renderedGroups+teams+
     '<p class="selection-live-note">Składy i ranking są sortowane od najszybszego najlepszego biegu do najwolniejszego. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
 function renderGuardianCompetitionAnalysis(){
