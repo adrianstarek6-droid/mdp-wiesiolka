@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Pool } = require('pg');
 const webpush = require('web-push');
-const { S3Client, PutObjectCommand, HeadObjectCommand, HeadBucketCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, HeadObjectCommand, HeadBucketCommand, GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const app = express();
@@ -409,6 +409,39 @@ async function initDb() {
       is_featured BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE mdp_gallery_media
+      ADD COLUMN IF NOT EXISTS object_key TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS mdp_gallery_object_key_unique
+      ON mdp_gallery_media(object_key) WHERE object_key IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS mdp_gallery_upload_sessions (
+      upload_id TEXT PRIMARY KEY,
+      object_key TEXT NOT NULL UNIQUE,
+      s3_upload_id TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('training','events')),
+      title TEXT NOT NULL DEFAULT '',
+      caption TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      file_size BIGINT NOT NULL,
+      expected_chunks INTEGER NOT NULL,
+      created_by TEXT NOT NULL DEFAULT '',
+      event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+      is_protected BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS mdp_gallery_upload_sessions_created_idx
+      ON mdp_gallery_upload_sessions(created_at);
+
+    CREATE TABLE IF NOT EXISTS mdp_gallery_upload_parts (
+      upload_id TEXT NOT NULL REFERENCES mdp_gallery_upload_sessions(upload_id) ON DELETE CASCADE,
+      part_number INTEGER NOT NULL,
+      etag TEXT NOT NULL,
+      part_size BIGINT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY(upload_id,part_number)
+    );
+
     CREATE TABLE IF NOT EXISTS mdp_gallery_upload_chunks (
       upload_id TEXT NOT NULL,
       chunk_index INTEGER NOT NULL,
@@ -2028,6 +2061,147 @@ function galleryMediaUrl(id,isProtected=false){
   return '/api/gallery/'+Number(id)+'/file?expires='+expires+'&signature='+galleryMediaSignature(id,expires);
 }
 
+async function streamGalleryS3Object(req,res,objectKey,options={}) {
+  const s3=getVideoS3();
+  if(!s3) {
+    res.status(503).json({error:'Magazyn materiałów galerii jest niedostępny.',code:'GALLERY_STORAGE_NOT_READY'});
+    return;
+  }
+  const object=await s3.send(new GetObjectCommand({
+    Bucket:videoStorageBucket,
+    Key:objectKey,
+    ...(req.headers.range?{Range:req.headers.range}:{})
+  }));
+  res.set('Content-Type',object.ContentType||options.mimeType||'application/octet-stream');
+  res.set('Accept-Ranges','bytes');
+  res.set('X-Content-Type-Options','nosniff');
+  res.set('Cache-Control',options.cacheControl||'private, max-age=300');
+  if(options.protectedMedia) {
+    res.set('Pragma','no-cache');
+    res.set('Cross-Origin-Resource-Policy','same-origin');
+  }
+  if(options.fileName) {
+    const safeName=String(options.fileName).replace(/["\\\\\r\n]/g,'_');
+    res.set('Content-Disposition','inline; filename="'+safeName+'"');
+  } else {
+    res.set('Content-Disposition','inline');
+  }
+  if(object.ContentRange) {
+    res.status(206);
+    res.set('Content-Range',object.ContentRange);
+  }
+  if(Number.isFinite(Number(object.ContentLength))) {
+    res.set('Content-Length',String(object.ContentLength));
+  }
+  if(object.Body&&typeof object.Body.pipe==='function') {
+    object.Body.on('error',error=>res.destroy(error));
+    object.Body.pipe(res);
+    return;
+  }
+  const bytes=object.Body&&typeof object.Body.transformToByteArray==='function'
+    ?Buffer.from(await object.Body.transformToByteArray())
+    :Buffer.alloc(0);
+  res.set('Content-Length',String(bytes.length));
+  res.end(bytes);
+}
+
+async function finalizeS3GalleryUpload(req,res,session,client) {
+  let objectCompleted=false;
+  let committed=false;
+  try {
+    await client.query('BEGIN');
+    const locked=await client.query(
+      'SELECT * FROM mdp_gallery_upload_sessions WHERE upload_id=$1 FOR UPDATE',
+      [session.upload_id]
+    );
+    if(!locked.rowCount) {
+      await client.query('ROLLBACK');
+      const existing=await pool.query(
+        'SELECT id,category,title,caption,file_name,mime_type,created_by,event_id,is_featured,is_protected,created_at FROM mdp_gallery_media WHERE object_key=$1',
+        [session.object_key]
+      );
+      if(existing.rowCount) return res.status(200).json({...existing.rows[0],media_url:galleryMediaUrl(existing.rows[0].id,existing.rows[0].is_protected)});
+      return res.status(404).json({error:'Sesja wysyłania wygasła. Wybierz plik ponownie.'});
+    }
+    const current=locked.rows[0];
+    const expectedChunks=Number(current.expected_chunks);
+    const requestedChunks=Number(req.body?.chunk_count);
+    const requestedSize=Number(req.body?.file_size);
+    if(requestedChunks!==expectedChunks||requestedSize!==Number(current.file_size)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({error:'Liczba części lub rozmiar pliku nie zgadza się z rozpoczętym wysyłaniem.'});
+    }
+    const partsResult=await client.query(
+      'SELECT part_number,etag,part_size FROM mdp_gallery_upload_parts WHERE upload_id=$1 ORDER BY part_number',
+      [current.upload_id]
+    );
+    const parts=partsResult.rows;
+    if(parts.length!==expectedChunks||parts.some((part,index)=>Number(part.part_number)!==index+1)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({error:'Brakuje części pliku. Ponów wysyłanie.'});
+    }
+    const totalBytes=parts.reduce((sum,part)=>sum+Number(part.part_size||0),0);
+    if(totalBytes!==Number(current.file_size)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({error:'Rozmiar wysłanych części nie zgadza się z plikiem.'});
+    }
+    const s3=getVideoS3();
+    if(!s3) {
+      await client.query('ROLLBACK');
+      return res.status(503).json({error:'Magazyn galerii jest niedostępny.',code:'GALLERY_STORAGE_NOT_READY'});
+    }
+    let head=null;
+    try {
+      head=await s3.send(new HeadObjectCommand({Bucket:videoStorageBucket,Key:current.object_key}));
+      objectCompleted=true;
+    } catch(error) {
+      if(!['NotFound','NoSuchKey','404'].includes(String(error?.name||error?.Code||error?.$metadata?.httpStatusCode))) throw error;
+    }
+    if(!head) {
+      await s3.send(new CompleteMultipartUploadCommand({
+        Bucket:videoStorageBucket,
+        Key:current.object_key,
+        UploadId:current.s3_upload_id,
+        MultipartUpload:{Parts:parts.map(part=>({PartNumber:Number(part.part_number),ETag:part.etag}))}
+      }));
+      objectCompleted=true;
+      head=await s3.send(new HeadObjectCommand({Bucket:videoStorageBucket,Key:current.object_key}));
+    }
+    if(Number(head.ContentLength)!==Number(current.file_size)) {
+      const error=new Error('Rozmiar pliku w magazynie nie zgadza się z wysłanym plikiem.');
+      error.statusCode=400;
+      throw error;
+    }
+    if(head.ContentType&&String(head.ContentType).toLowerCase()!==String(current.mime_type).toLowerCase()) {
+      const error=new Error('Typ pliku w magazynie nie zgadza się z wybranym formatem.');
+      error.statusCode=400;
+      throw error;
+    }
+    const inserted=await client.query(
+      'INSERT INTO mdp_gallery_media(category,title,caption,file_name,mime_type,data_url,created_by,event_id,is_protected,object_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,category,title,caption,file_name,mime_type,created_by,event_id,is_featured,is_protected,created_at',
+      [current.category,current.title,current.caption,current.file_name,current.mime_type,'',current.created_by,current.event_id,current.is_protected,current.object_key]
+    );
+    await client.query('DELETE FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[current.upload_id]);
+    await client.query('COMMIT');
+    committed=true;
+    return res.status(201).json({...inserted.rows[0],media_url:galleryMediaUrl(inserted.rows[0].id,inserted.rows[0].is_protected)});
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    if(objectCompleted&&!committed) {
+      await getVideoS3()?.send(new DeleteObjectCommand({Bucket:videoStorageBucket,Key:session.object_key})).catch(cleanupError=>{
+        console.error('Galeria — sprzątanie osieroconego obiektu:',cleanupError);
+      });
+      await pool.query('DELETE FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[session.upload_id]).catch(()=>{});
+    }
+    console.error('Galeria — finalizacja magazynu obiektowego:',error);
+    return res.status(Number(error?.statusCode)||500).json({
+      error:Number(error?.statusCode)===400?error.message:'Nie udało się bezpiecznie zakończyć zapisu filmu lub zdjęcia.'
+    });
+  } finally {
+    client.release();
+  }
+}
+
 app.get('/api/gallery', auth, async (req, res) => {
   try {
     const category = String(req.query.category || '').trim();
@@ -2066,9 +2240,14 @@ app.get('/api/gallery/:id/file', async (req,res) => {
        !crypto.timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(galleryMediaSignature(id,expires),'hex'))){
       return res.status(403).json({error:'Link do materiału wygasł. Odśwież galerię.'});
     }
-    const result=await pool.query('SELECT mime_type,data_url,file_name FROM mdp_gallery_media WHERE id=$1',[id]);
+    const result=await pool.query('SELECT mime_type,data_url,file_name,object_key FROM mdp_gallery_media WHERE id=$1',[id]);
     if(!result.rowCount)return res.status(404).end();
-    const row=result.rows[0],encoded=String(row.data_url||'').split(',').pop();
+    const row=result.rows[0];
+    if(row.object_key) {
+      await streamGalleryS3Object(req,res,row.object_key,{mimeType:row.mime_type,fileName:row.file_name});
+      return;
+    }
+    const encoded=String(row.data_url||'').split(',').pop();
     const buffer=Buffer.from(encoded,'base64'),size=buffer.length;
     const range=req.headers.range;
     res.set('Content-Type',row.mime_type||'application/octet-stream');
@@ -2100,10 +2279,14 @@ app.get('/api/gallery/:id/protected-file', auth, async (req,res) => {
   try {
     const id=Number(req.params.id);
     if(!Number.isInteger(id)||id<1)return res.status(400).end();
-    const result=await pool.query('SELECT mime_type,data_url,is_protected FROM mdp_gallery_media WHERE id=$1',[id]);
+    const result=await pool.query('SELECT mime_type,data_url,is_protected,object_key,file_name FROM mdp_gallery_media WHERE id=$1',[id]);
     if(!result.rowCount)return res.status(404).end();
     const row=result.rows[0];
     if(!row.is_protected||!String(row.mime_type||'').startsWith('video/'))return res.status(404).end();
+    if(row.object_key) {
+      await streamGalleryS3Object(req,res,row.object_key,{mimeType:row.mime_type,fileName:row.file_name,protectedMedia:true,cacheControl:'private, no-store, no-cache, must-revalidate'});
+      return;
+    }
     const buffer=Buffer.from(String(row.data_url||'').split(',').pop(),'base64');
     res.set('Content-Type',row.mime_type);
     res.set('Content-Length',String(buffer.length));
@@ -2120,20 +2303,112 @@ app.get('/api/gallery/:id/protected-file', auth, async (req,res) => {
 });
 
 // Wysyłanie galerii małymi częściami — działa stabilniej na iPhone i Androidzie.
-app.post('/api/gallery/chunk', auth, staff, express.json({ limit: '8mb' }), async (req,res) => {
+
+app.post('/api/gallery/upload/init', auth, staff, async (req,res) => {
+  let createdUploadId=null;
+  let objectKey=null;
+  try {
+    const b=req.body||{};
+    const uploadId=String(b.upload_id||'').toLowerCase();
+    const fileSize=Number(b.file_size);
+    const category=String(b.category||'');
+    const mimeType=String(b.mime_type||'').toLowerCase().trim();
+    const fileName=String(b.file_name||'plik').trim().slice(0,180);
+    const title=String(b.title||'').trim().slice(0,120);
+    const caption=String(b.caption||'').trim().slice(0,500);
+    const eventId=b.event_id?Number(b.event_id):null;
+    const isProtected=b.is_protected===true;
+    const chunkSize=8*1024*1024;
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(uploadId))
+      return res.status(400).json({error:'Nieprawidłowy identyfikator wysyłania.'});
+    if(!Number.isSafeInteger(fileSize)||fileSize<1||fileSize>MAX_TRAINING_VIDEO_BYTES)
+      return res.status(413).json({error:'Plik może mieć maksymalnie 1 GB.'});
+    if(!['training','events'].includes(category))
+      return res.status(400).json({error:'Wybierz prawidłowy album galerii.'});
+    if(!/^(image\\/(jpeg|png|webp|gif|heic|heif|avif)|video\\/(mp4|webm|quicktime))$/.test(mimeType))
+      return res.status(400).json({error:'Dozwolone są zdjęcia oraz filmy MP4, WebM i MOV.'});
+    if(isProtected&&!mimeType.startsWith('video/'))
+      return res.status(400).json({error:'Ochronę można włączyć tylko dla filmów.'});
+    if(eventId!==null&&(!Number.isInteger(eventId)||eventId<1||category!=='events'))
+      return res.status(400).json({error:'Nieprawidłowa zbiórka.'});
+    if(eventId!==null) {
+      const event=await pool.query('SELECT id FROM events WHERE id=$1',[eventId]);
+      if(!event.rowCount)return res.status(404).json({error:'Wybrana zbiórka już nie istnieje.'});
+    }
+    const s3=getVideoS3();
+    if(!s3) {
+      const diagnostic=videoStorageDiagnostic('gallery-upload-init');
+      return res.status(503).json({error:'Magazyn galerii nie jest skonfigurowany na serwerze.',code:'GALLERY_STORAGE_NOT_READY',diagnostic});
+    }
+    const existing=await pool.query('SELECT upload_id FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[uploadId]);
+    if(existing.rowCount)return res.status(409).json({error:'Ta sesja wysyłania już istnieje. Rozpocznij wysyłanie ponownie.'});
+    objectKey='gallery/'+uploadId;
+    const expectedChunks=Math.ceil(fileSize/chunkSize);
+    const created=await s3.send(new CreateMultipartUploadCommand({
+      Bucket:videoStorageBucket,
+      Key:objectKey,
+      ContentType:mimeType
+    }));
+    if(!created.UploadId)throw new Error('Magazyn nie zwrócił identyfikatora wysyłania.');
+    createdUploadId=created.UploadId;
+    await pool.query(
+      'INSERT INTO mdp_gallery_upload_sessions(upload_id,object_key,s3_upload_id,category,title,caption,file_name,mime_type,file_size,expected_chunks,created_by,event_id,is_protected) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
+      [uploadId,objectKey,createdUploadId,category,title,caption,fileName,mimeType,fileSize,expectedChunks,String(req.firstName||req.name||req.role||'MDP').slice(0,100),eventId,isProtected]
+    );
+    res.status(201).json({upload_id:uploadId,chunk_size:chunkSize,chunk_count:expectedChunks});
+  } catch(error) {
+    if(createdUploadId&&objectKey) {
+      await getVideoS3()?.send(new AbortMultipartUploadCommand({Bucket:videoStorageBucket,Key:objectKey,UploadId:createdUploadId})).catch(()=>{});
+    }
+    console.error('Galeria — inicjowanie wysyłania:',error);
+    res.status(500).json({error:'Nie udało się rozpocząć bezpiecznego wysyłania do magazynu.'});
+  }
+});
+
+app.post('/api/gallery/chunk', auth, staff, express.json({ limit: '12mb' }), async (req,res) => {
   try {
     const uploadId=String(req.body?.upload_id||'');
     const chunkIndex=Number(req.body?.chunk_index);
     const chunkData=String(req.body?.chunk_data||'');
     if(!/^[a-f0-9-]{20,80}$/i.test(uploadId) || !Number.isInteger(chunkIndex) || chunkIndex<0 || chunkIndex>10000)
       return res.status(400).json({error:'Nieprawidłowa część pliku.'});
+    const session=await pool.query(
+      'SELECT object_key,s3_upload_id,expected_chunks FROM mdp_gallery_upload_sessions WHERE upload_id=$1',
+      [uploadId]
+    );
+    if(session.rowCount) {
+      const current=session.rows[0];
+      if(chunkIndex>=Number(current.expected_chunks)||chunkData.length>12*1024*1024||! /^[A-Za-z0-9+/]+={0,2}$/.test(chunkData))
+        return res.status(400).json({error:'Nieprawidłowa część pliku.'});
+      const bytes=Buffer.from(chunkData,'base64');
+      if(!bytes.length||bytes.toString('base64')!==chunkData||bytes.length>8*1024*1024||
+         (chunkIndex<Number(current.expected_chunks)-1&&bytes.length!==8*1024*1024))
+        return res.status(400).json({error:'Rozmiar lub kodowanie części pliku jest nieprawidłowe.'});
+      const s3=getVideoS3();
+      if(!s3)return res.status(503).json({error:'Magazyn galerii jest niedostępny.',code:'GALLERY_STORAGE_NOT_READY'});
+      const partNumber=chunkIndex+1;
+      const uploaded=await s3.send(new UploadPartCommand({
+        Bucket:videoStorageBucket,
+        Key:current.object_key,
+        UploadId:current.s3_upload_id,
+        PartNumber:partNumber,
+        Body:bytes,
+        ContentLength:bytes.length
+      }));
+      if(!uploaded.ETag)throw new Error('Magazyn nie potwierdził zapisania części pliku.');
+      await pool.query(
+        'INSERT INTO mdp_gallery_upload_parts(upload_id,part_number,etag,part_size) VALUES($1,$2,$3,$4) ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=EXCLUDED.etag,part_size=EXCLUDED.part_size,created_at=NOW()',
+        [uploadId,partNumber,uploaded.ETag,bytes.length]
+      );
+      return res.json({success:true,chunk_index:chunkIndex,stored:'object-storage'});
+    }
     if(!chunkData || chunkData.length>6*1024*1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(chunkData))
       return res.status(400).json({error:'Nieprawidłowe dane części pliku.'});
     await pool.query(
       'INSERT INTO mdp_gallery_upload_chunks(upload_id,chunk_index,chunk_data) VALUES($1,$2,$3) ON CONFLICT(upload_id,chunk_index) DO UPDATE SET chunk_data=EXCLUDED.chunk_data,created_at=NOW()',
       [uploadId,chunkIndex,chunkData]
     );
-    res.json({success:true,chunk_index:chunkIndex});
+    res.json({success:true,chunk_index:chunkIndex,stored:'legacy'});
   } catch(e) {
     console.error('Galeria — część pliku:',e);
     res.status(500).json({error:'Nie udało się wysłać części pliku. Spróbuj ponownie.'});
@@ -2141,6 +2416,22 @@ app.post('/api/gallery/chunk', auth, staff, express.json({ limit: '8mb' }), asyn
 });
 
 app.post('/api/gallery/finalize', auth, staff, async (req,res) => {
+  const b=req.body||{};
+  const uploadId=String(b.upload_id||'');
+  const sessionResult=await pool.query(
+    'SELECT * FROM mdp_gallery_upload_sessions WHERE upload_id=$1',
+    [uploadId]
+  ).catch(error=>{console.error('Galeria — odczyt sesji:',error);return null;});
+  if(!sessionResult)return res.status(500).json({error:'Nie udało się odczytać sesji wysyłania.'});
+  if(sessionResult.rowCount) {
+    const client=await pool.connect();
+    return finalizeS3GalleryUpload(req,res,sessionResult.rows[0],client);
+  }
+  const existingObject=await pool.query(
+    'SELECT id,category,title,caption,file_name,mime_type,created_by,event_id,is_featured,is_protected,created_at FROM mdp_gallery_media WHERE object_key=$1',
+    ['gallery/'+uploadId]
+  ).catch(()=>({rowCount:0,rows:[]}));
+  if(existingObject.rowCount)return res.status(200).json({...existingObject.rows[0],media_url:galleryMediaUrl(existingObject.rows[0].id,existingObject.rows[0].is_protected)});
   const client=await pool.connect();
   try {
     const b=req.body||{};
@@ -2217,6 +2508,19 @@ app.delete('/api/gallery/upload/:uploadId', auth, staff, async (req,res) => {
   try {
     const uploadId=String(req.params.uploadId||'');
     if(!/^[a-f0-9-]{20,80}$/i.test(uploadId))return res.status(400).json({error:'Nieprawidłowy identyfikator.'});
+    const session=await pool.query('SELECT object_key,s3_upload_id FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[uploadId]);
+    if(session.rowCount) {
+      const s3=getVideoS3();
+      if(!s3)return res.status(503).json({error:'Nie można bezpiecznie anulować wysyłania: magazyn jest niedostępny.'});
+      await s3.send(new AbortMultipartUploadCommand({
+        Bucket:videoStorageBucket,
+        Key:session.rows[0].object_key,
+        UploadId:session.rows[0].s3_upload_id
+      })).catch(error=>{
+        if(!['NoSuchUpload','NotFound'].includes(String(error?.name||error?.Code||'')))throw error;
+      });
+      await pool.query('DELETE FROM mdp_gallery_upload_sessions WHERE upload_id=$1',[uploadId]);
+    }
     await pool.query('DELETE FROM mdp_gallery_upload_chunks WHERE upload_id=$1',[uploadId]);
     res.json({success:true});
   } catch(e) {
@@ -2279,6 +2583,13 @@ app.delete('/api/gallery/:id', auth, staff, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id < 1) {
       return res.status(400).json({ error: 'Nieprawidłowy plik.' });
+    }
+    const media=await pool.query('SELECT object_key FROM mdp_gallery_media WHERE id=$1',[id]);
+    if(!media.rowCount)return res.status(404).json({error:'Nie znaleziono pliku.'});
+    if(media.rows[0].object_key) {
+      const s3=getVideoS3();
+      if(!s3)return res.status(503).json({error:'Nie usunięto materiału: magazyn plików jest niedostępny.'});
+      await s3.send(new DeleteObjectCommand({Bucket:videoStorageBucket,Key:media.rows[0].object_key}));
     }
     const result = await pool.query('DELETE FROM mdp_gallery_media WHERE id=$1 RETURNING id',[id]);
     if (!result.rowCount) return res.status(404).json({ error: 'Nie znaleziono pliku.' });
