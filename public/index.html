@@ -2711,7 +2711,6 @@ async function uploadGalleryMedia(event){
   if(btn){btn.disabled=true;btn.textContent="Wysyłanie…";}
   let done=0;const errors=[];
   const chunkSize=8*1024*1024;
-  const makeId=()=>window.crypto?.randomUUID?window.crypto.randomUUID():("xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16);}));
   const blobToBase64=blob=>new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>{const value=String(reader.result||"");const comma=value.indexOf(",");if(comma<0)return reject(new Error("Nie udało się odczytać części pliku."));resolve(value.slice(comma+1));};
@@ -2730,17 +2729,18 @@ async function uploadGalleryMedia(event){
   try{
     for(let i=0;i<prepared.length;i++){
       const item=prepared[i],file=item.file;
-      let uploadId=makeId();const chunkCount=Math.ceil(file.size/chunkSize);
+      let uploadId=null;const chunkCount=Math.ceil(file.size/chunkSize);
       const protectThisVideo=$("galleryProtectVideos")?.checked===true&&item.mime.startsWith("video/");
       if(file.size>1024*1024*1024)throw new Error("Plik "+file.name+" przekracza limit 1 GB.");
       try{
         const init=await api("/api/gallery/upload/init",{method:"POST",body:JSON.stringify({
-          upload_id:uploadId,file_size:file.size,category:galleryCategory,
+          file_size:file.size,category:galleryCategory,
           title:$("galleryTitle")?.value||"",caption:$("galleryCaption")?.value||"",
           event_id:galleryCategory==="events"?($("galleryUploadEvent")?.value||null):null,
           file_name:file.name,mime_type:item.mime,is_protected:protectThisVideo
         })});
-        uploadId=String(init.upload_id||uploadId);
+        uploadId=String(init.upload_id||"");
+        if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(uploadId))throw new Error("Serwer nie zwrócił prawidłowego identyfikatora wysyłania.");
         if(Number(init.chunk_size)!==chunkSize||Number(init.chunk_count)!==chunkCount)
           throw new Error("Serwer zwrócił niezgodne parametry wysyłania.");
         for(let index=0;index<chunkCount;index++){
@@ -2758,7 +2758,7 @@ async function uploadGalleryMedia(event){
         done++;
         if(progress)progress.textContent="Dodano "+done+" z "+files.length+" plików.";
       }catch(e){
-        await api("/api/gallery/upload/"+encodeURIComponent(uploadId),{method:"DELETE"}).catch(()=>{});
+        if(uploadId)await api("/api/gallery/upload/"+encodeURIComponent(uploadId),{method:"DELETE"}).catch(()=>{});
         errors.push(file.name+": "+(e?.message||"Nie udało się wysłać pliku."));
       }
     }
