@@ -1,4 +1,4 @@
-const CACHE_NAME = "mdp-wiesiolka-v73";;
+const CACHE_NAME = "mdp-wiesiolka-v75";
 
 const FILES_TO_CACHE = [
   "/",
@@ -22,7 +22,7 @@ self.addEventListener("activate", event => {
     caches.keys().then(keys =>
       Promise.all(
         keys
-          .filter(key => key !== CACHE_NAME)
+          .filter(key => key.startsWith("mdp-wiesiolka-") && key !== CACHE_NAME)
           .map(key => caches.delete(key))
       )
     ).then(() => self.clients.claim())

@@ -2597,7 +2597,7 @@ function renderGallery(){
     '<div class="field"><label for="galleryTitle">Tytuł (opcjonalnie)</label><input id="galleryTitle" maxlength="120" placeholder="Np. Zbiórka i ćwiczenia bojowe"></div>'+
     '<div class="field"><label for="galleryCaption">Opis (opcjonalnie)</label><textarea id="galleryCaption" maxlength="500" rows="2" placeholder="Krótki opis materiałów…"></textarea></div>'+
     (galleryCategory==="events"?'<div class="field"><label for="galleryUploadEvent">Przypisz do konkretnej zbiórki</label><select id="galleryUploadEvent"><option value="">Bez przypisania do zbiórki</option>'+eventOptions+'</select><div class="gallery-file-hint">Wybierz wydarzenie z kalendarza. Zdjęcia i filmy pojawią się w jego albumie.</div></div>':'')+
-    '<div class="field"><label for="galleryFile">Wybierz zdjęcia lub filmy</label><input id="galleryFile" type="file" multiple accept="image/*,video/*" onchange="updateGalleryFileSelection()" required><div class="gallery-file-hint">Możesz zaznaczyć wiele zdjęć i filmów jednocześnie. Maksymalnie 250 MB na plik.</div><div id="gallerySelectedFiles" class="gallery-file-hint" aria-live="polite">Nie wybrano jeszcze plików.</div></div>'+
+    '<div class="field"><label for="galleryFile">Wybierz zdjęcia lub filmy</label><input id="galleryFile" type="file" multiple accept="image/*,video/*" onchange="updateGalleryFileSelection()" required><div class="gallery-file-hint">Możesz zaznaczyć wiele zdjęć i filmów jednocześnie. Maksymalnie 1 GB na plik.</div><div id="gallerySelectedFiles" class="gallery-file-hint" aria-live="polite">Nie wybrano jeszcze plików.</div></div>'+
     '<label class="field" style="display:flex;align-items:flex-start;gap:10px"><input id="galleryProtectVideos" type="checkbox" style="width:auto;margin-top:3px"><span><b>🔒 Zabezpiecz wybrane filmy</b><small class="gallery-file-hint" style="display:block">Dotyczy tylko filmów z tego wysyłania. Dostęp po zalogowaniu, bez przycisku pobierania.</small></span></label>'+
     '<button class="btn red" id="galleryUploadBtn" type="submit">⬆️ Dodaj do galerii</button><div id="galleryUploadProgress" class="gallery-progress"></div></form></details>'
   ):"";
@@ -2710,8 +2710,7 @@ async function uploadGalleryMedia(event){
   if(invalid){toast("Nieobsługiwany format: "+invalid.file.name,"error");return;}
   if(btn){btn.disabled=true;btn.textContent="Wysyłanie…";}
   let done=0;const errors=[];
-  const chunkSize=3*1024*1024;
-  const makeId=()=>window.crypto?.randomUUID?window.crypto.randomUUID():("xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16);}));
+  const chunkSize=8*1024*1024;
   const blobToBase64=blob=>new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>{const value=String(reader.result||"");const comma=value.indexOf(",");if(comma<0)return reject(new Error("Nie udało się odczytać części pliku."));resolve(value.slice(comma+1));};
@@ -2730,10 +2729,20 @@ async function uploadGalleryMedia(event){
   try{
     for(let i=0;i<prepared.length;i++){
       const item=prepared[i],file=item.file;
-      const uploadId=makeId(),chunkCount=Math.ceil(file.size/chunkSize);
+      let uploadId=null;const chunkCount=Math.ceil(file.size/chunkSize);
       const protectThisVideo=$("galleryProtectVideos")?.checked===true&&item.mime.startsWith("video/");
-      if(file.size>700*1024*1024)throw new Error("Plik "+file.name+" przekracza techniczny limit 700 MB.");
+      if(file.size>1024*1024*1024)throw new Error("Plik "+file.name+" przekracza limit 1 GB.");
       try{
+        const init=await api("/api/gallery/upload/init",{method:"POST",body:JSON.stringify({
+          file_size:file.size,category:galleryCategory,
+          title:$("galleryTitle")?.value||"",caption:$("galleryCaption")?.value||"",
+          event_id:galleryCategory==="events"?($("galleryUploadEvent")?.value||null):null,
+          file_name:file.name,mime_type:item.mime,is_protected:protectThisVideo
+        })});
+        uploadId=String(init.upload_id||"");
+        if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(uploadId))throw new Error("Serwer nie zwrócił prawidłowego identyfikatora wysyłania.");
+        if(Number(init.chunk_size)!==chunkSize||Number(init.chunk_count)!==chunkCount)
+          throw new Error("Serwer zwrócił niezgodne parametry wysyłania.");
         for(let index=0;index<chunkCount;index++){
           const from=index*chunkSize,to=Math.min(file.size,from+chunkSize);
           const data=await blobToBase64(file.slice(from,to));
@@ -2744,15 +2753,12 @@ async function uploadGalleryMedia(event){
         }
         if(progress)progress.textContent="Zapisywanie "+file.name+"…";
         await api("/api/gallery/finalize",{method:"POST",body:JSON.stringify({
-          upload_id:uploadId,chunk_count:chunkCount,file_size:file.size,category:galleryCategory,
-          title:$("galleryTitle")?.value||"",caption:$("galleryCaption")?.value||"",
-          event_id:galleryCategory==="events"?($("galleryUploadEvent")?.value||null):null,
-          file_name:file.name,mime_type:item.mime,is_protected:protectThisVideo
+          upload_id:uploadId,chunk_count:chunkCount,file_size:file.size
         })});
         done++;
         if(progress)progress.textContent="Dodano "+done+" z "+files.length+" plików.";
       }catch(e){
-        await api("/api/gallery/upload/"+encodeURIComponent(uploadId),{method:"DELETE"}).catch(()=>{});
+        if(uploadId)await api("/api/gallery/upload/"+encodeURIComponent(uploadId),{method:"DELETE"}).catch(()=>{});
         errors.push(file.name+": "+(e?.message||"Nie udało się wysłać pliku."));
       }
     }
@@ -2999,6 +3005,12 @@ function renderProfile(){
     $("memberProfileArea").innerHTML="";
     $("staffProfileArea").innerHTML=`
       <div class="card">
+        <h3>🔔 Powiadomienia</h3>
+        <p class="muted">Włącz powiadomienia na tym urządzeniu, aby otrzymywać ogłoszenia i zgłoszenia wymagające reakcji kadry.</p>
+        <div id="pushStatus" class="muted" style="margin-bottom:10px">Sprawdzanie...</div>
+        <button id="pushButton" class="btn red" type="button" onclick="enablePushNotifications()">🔔 Włącz powiadomienia</button>
+      </div>
+      <div class="card">
         <h3>Panel ${escapeHtml(roleName(state.role))}</h3>
         <p class="muted">${state.role==="admin"?"Masz pełny dostęp do ustawień drużyny, kont członków, quizów i kolportażu.":"Możesz prowadzić zbiórki, sprawdzać obecność całej drużyny i obsługiwać zgłoszenia. Ustawienia kont i funkcje administratora są niedostępne."}</p>
         <button class="btn red" onclick="openScreen('manageScreen')">Otwórz panel zarządzania</button>
@@ -3022,12 +3034,13 @@ function renderProfile(){
         <button class="btn red" type="button" onclick="showAnnualAttendance()">📊 Pokaż frekwencję</button>
       </div>`;
     loadGeneralStats();
+    updatePushStatus();
     Promise.all([loadStaffMemberRecords(),loadStaffUniformRecords()]).then(()=>renderStaffMembersArea());
   }
 }
 
 async function updatePushStatus(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   const status=$("pushStatus");
   const button=$("pushButton");
   if(!status || !button) return;
@@ -3050,6 +3063,7 @@ async function updatePushStatus(){
     const registration=await navigator.serviceWorker.ready;
     const subscription=await registration.pushManager.getSubscription();
     if(permission==="granted" && subscription){
+      await ensurePushSubscription();
       status.textContent="🟢 Powiadomienia są włączone.";
       button.textContent="🔔 Powiadomienia włączone";
       button.disabled=true;
@@ -3065,7 +3079,7 @@ async function updatePushStatus(){
 }
 
 async function enablePushNotifications(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   const button=$("pushButton");
   if(button){button.disabled=true;button.textContent="⏳ Włączanie...";}
   try{
@@ -3886,12 +3900,17 @@ async function removeUniformMember(id){
 
 async function updateMemberGender(id,gender){
   try{
-    await api(`/api/members/${Number(id)}`,{method:"PUT",body:JSON.stringify({gender})});
+    const result=await api(`/api/members/${Number(id)}/gender`,{method:"PUT",body:JSON.stringify({gender})});
     const member=(state.data.members||[]).find(m=>Number(m.id)===Number(id));
-    if(member)member.gender=gender;
+    if(member)member.gender=result.member.gender;
+    const squadMember=squadMembers.find(m=>Number(m.id)===Number(id));
+    if(squadMember)squadMember.gender=result.member.gender;
     renderSelectionBoard();
     toast("Zapisano podział zawodnika.");
-  }catch(e){toast("Nie udało się zapisać płci: "+e.message,"error");await loadData();}
+  }catch(e){
+    toast("Nie udało się zapisać kategorii: "+e.message,"error");
+    await loadTimingResults();
+  }
 }
 
 function renderManage(){
@@ -4510,6 +4529,7 @@ let timingInterval = null;
 let timingSplits = [];
 let timingResults = [];
 let squadMembers = [];
+let selectedSquadExercise = "";
 let squadDataLoaded = false;
 let squadLoadError = "";
 let selectedTimingMemberId = null;
@@ -4581,20 +4601,46 @@ async function loadTimingResults(){
   if(timingResultsLoading)return;
   timingResultsLoading=true;
   try{
-    const data=await api("/api/timing-results");
-    timingResults=Array.isArray(data?.results)?data.results:[];
-    try{
-      const squadData=await api("/api/competition-squads");
+    // Historia pomiarów i dane składów są pobierane niezależnie.
+    // Błąd jednego endpointu nie może blokować propozycji drużyn z drugiego.
+    const [timingResult,squadResult]=await Promise.allSettled([
+      api("/api/timing-results"),
+      api("/api/competition-squads")
+    ]);
+    let timingLoadError="";
+    if(timingResult.status==="fulfilled"){
+      timingResults=Array.isArray(timingResult.value?.results)?timingResult.value.results:[];
+    }else{
+      timingLoadError=timingResult.reason?.message||"Nie udało się pobrać historii pomiarów.";
+    }
+    if(squadResult.status==="fulfilled"){
+      const squadData=squadResult.value;
       squadMembers=Array.isArray(squadData?.members)?squadData.members:[];
+      const exerciseCounts=new Map();
+      for(const member of squadMembers){
+        const attempts=Array.isArray(member.attempts)?member.attempts:[];
+        for(const attempt of attempts){
+          const exercise=String(attempt.exercise||"").trim();
+          if(!exercise||attempt.valid===false||attempt.valid===0||!Number.isFinite(timingFinalMs(attempt)))continue;
+          exerciseCounts.set(exercise,(exerciseCounts.get(exercise)||0)+1);
+        }
+      }
+      const availableExercises=[...exerciseCounts.keys()];
+      if(!availableExercises.includes(selectedSquadExercise)){
+        selectedSquadExercise=[...exerciseCounts.entries()]
+          .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"pl"))[0]?.[0]||"";
+      }
       squadDataLoaded=true;
       squadLoadError="";
-    }catch(squadError){
+    }else{
       squadDataLoaded=false;
-      squadLoadError=squadError.message||"Nie udało się pobrać danych składów.";
+      squadLoadError=squadResult.reason?.message||"Nie udało się pobrać danych składów.";
     }
     renderTimingResults();
-  }catch(e){
-    $("timingHistory").innerHTML=`<div class="empty">Nie udało się pobrać wyników: ${escapeHtml(e.message)}</div>`;
+    if(timingLoadError){
+      const history=$("timingHistory");
+      if(history)history.insertAdjacentHTML("afterbegin",'<div class="empty">Historia pomiarów jest chwilowo niedostępna: '+escapeHtml(timingLoadError)+'</div>');
+    }
   }finally{
     timingResultsLoading=false;
   }
@@ -4734,6 +4780,11 @@ function renderTimingResults(){
 
 
 
+function selectSquadExercise(value){
+  selectedSquadExercise=String(value||"").trim();
+  renderSelectionBoard();
+}
+
 function renderSelectionBoard(){
   const root=$("selectionBoard");
   if(!root)return;
@@ -4768,7 +4819,10 @@ function renderSelectionBoard(){
   const statsFor=member=>{
     const all=attempts.filter(r=>Number(r.member_id)===Number(member.id))
       .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-    const validRows=all.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
+    const competitionAttempts=selectedSquadExercise
+      ?all.filter(r=>String(r.exercise||"").trim()===selectedSquadExercise)
+      :all;
+    const validRows=competitionAttempts.filter(r=>r.valid!==false&&r.valid!==0&&Number.isFinite(timingFinalMs(r)));
     const times=validRows.map(timingFinalMs);
     const avg=times.length?times.reduce((sum,t)=>sum+t,0)/times.length:null;
     const best=times.length?Math.min(...times):null;
@@ -4846,22 +4900,33 @@ function renderSelectionBoard(){
       '<p class="muted" style="font-size:12px;margin:5px 0 10px">'+subtitle+'</p>'+rows+summary+reserveHtml+'</section>';
   };
   // renderGroup wypełnia rankingByGender, więc musi wykonać się przed tworzeniem drużyn.
+  const exerciseNames=[...new Set(attempts.map(r=>String(r.exercise||"").trim()).filter(Boolean))]
+    .sort((a,b)=>a.localeCompare(b,"pl"));
+  const exerciseOptions=exerciseNames.map(name=>'<option value="'+escapeHtml(name)+'" '+(name===selectedSquadExercise?'selected':'')+'>'+escapeHtml(name)+'</option>').join("");
+  const exercisePicker='<div class="card" style="margin:12px 0"><div class="field" style="margin:0"><label for="squadExerciseFilter">Konkurencja używana do rankingu i proponowania składów</label><select id="squadExerciseFilter" onchange="selectSquadExercise(this.value)">'+
+    (exerciseNames.length?exerciseOptions:'<option value="">Brak zapisanych konkurencji</option>')+
+    '</select><small class="muted">Czasy z różnych konkurencji nie są ze sobą porównywane. Zmiana wyboru odświeża ranking i propozycje drużyn.</small></div></div>';
   const renderedGroups=groups.map(renderGroup).join("");
   const femaleRanking=[...(rankingByGender.female||[])];
   const maleRanking=[...(rankingByGender.male||[])];
   const teams=
-    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Składy są ustawiane według najlepszego pojedynczego ważnego biegu (najszybszy czas), a osoby bez wyników trafiają na koniec. Skład aktualizuje się po każdym nowym lub unieważnionym pomiarze.</p></div>'+
+    '<div class="selection-hero" style="margin-top:18px"><div class="eyebrow">MDP WIESIÓŁKA · ANALIZA KADRY</div><h2>🧠 Analiza i proponowane drużyny</h2><p>Każdy aktywny członek z przypisaną kategorią jest uwzględniany, nawet bez pomiarów. Składy są ustawiane według najlepszego pojedynczego ważnego biegu w wybranej konkurencji, a osoby bez pomiarów w tej konkurencji trafiają na koniec.</p></div>'+
     teamCard("Drużyna męska","Pierwsza piątka chłopaków według najszybszego pojedynczego biegu.",maleRanking,"#4388d8")+
     teamCard("Drużyna damska 1","Pierwsza piątka dziewcząt według najszybszego pojedynczego biegu.",femaleRanking,"#d94c78")+
     teamCard("Drużyna damska 2","Kolejne pięć dziewcząt według najlepszego biegu — bez powtarzania zawodniczek z pierwszego składu.",femaleRanking.slice(5),"#a66cff")+
     '<p class="selection-live-note">O kolejności w drużynach decyduje najlepszy pojedynczy ważny bieg każdego zawodnika. Średnia i pozostałe statystyki są informacyjne. To propozycja składu do oceny opiekuna.</p>';
   const assigned=[...memberMap.values()].filter(m=>normalizeGender(m.gender)).length;
   const unassigned=memberMap.size-assigned;
-  const femaleCount=rankingByGender.female?.length||0;
-  const maleCount=rankingByGender.male?.length||0;
+  const unassignedMembers=[...memberMap.values()].filter(m=>!normalizeGender(m.gender));
+  const unassignedHtml=unassignedMembers.length
+    ?'<section class="card" style="margin:14px 0;border-color:#76502d"><h3>Przypisz zawodników do kategorii</h3><p class="muted" style="font-size:12px">Tylko osoby bez kategorii. Wybierz właściwą kategorię, a ranking i trzy propozycje drużyn przeliczą się automatycznie.</p>'+
+      unassignedMembers.map(m=>{
+        const name=((m.first_name||"")+" "+(m.last_name||m.name||"")).trim()||"Członek MDP";
+        return '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(125px,42%);gap:9px;align-items:center;padding:9px 0;border-bottom:1px solid #30343a"><b style="font-size:12px;overflow-wrap:anywhere">'+escapeHtml(name)+'</b><select aria-label="Kategoria zawodnika '+escapeHtml(name)+'" onchange="updateMemberGender('+Number(m.id)+',this.value)"><option value="">Wybierz kategorię</option><option value="female">Dziewczyna</option><option value="male">Chłopak</option></select></div>';
+      }).join("")+'</section>'
+    :"";
   root.innerHTML='<div class="selection-hero"><div class="eyebrow">MDP WIESIÓŁKA · PANEL KADRY</div><h2>🏆 Generalny ranking zawodników</h2><p>Wszyscy aktywni członkowie są pokazani w tabelach. Brak pomiarów nie usuwa zawodnika — przy czasach pojawi się kreska.</p><div class="selection-summary"><div><b>'+memberMap.size+'</b><span>Członków</span></div><div><b>'+valid.length+'</b><span>Ważnych prób</span></div><div><b>'+assigned+'</b><span>Przypisana kategoria</span></div></div></div>'+
-    renderedGroups+teams+
-    (unassigned?'<div class="selection-empty">Bez przypisanej kategorii płci: '+unassigned+' osób. Nie da się automatycznie przypisać ich do drużyny męskiej lub damskiej — opiekun musi uzupełnić kategorię w profilu członka.</div>':"")+
+    exercisePicker+unassignedHtml+renderedGroups+teams+
     '<p class="selection-live-note">Składy i ranking są sortowane od najszybszego najlepszego biegu do najwolniejszego. Nowe zapisane wyniki automatycznie aktualizują ranking, analizę i składy.</p>';
 }
 function renderGuardianCompetitionAnalysis(){
@@ -5136,7 +5201,7 @@ async function loadProfileInsights(){
 }
 
 async function ensurePushSubscription(){
-  if(state.role!=="member") return;
+  if(!["member","guardian","admin"].includes(state.role)) return;
   if(!( "serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   try{
     const permission=Notification.permission==="granted" ? "granted" : await Notification.requestPermission();
@@ -5412,7 +5477,7 @@ async function loadTrainingCenter(){
     const goals=Array.isArray(data.goals)?data.goals:[],logs=Array.isArray(data.logs)?data.logs:[];
     const results=Array.isArray(timing.results)?timing.results:[];
     const activeGoals=goals.filter(g=>g.status==="active"),valid=results.filter(r=>r.valid!==false&&r.valid!==0);
-    const times=valid.map(r=>Number(r.time_ms)).filter(Number.isFinite);
+    const times=valid.map(timingFinalMs).filter(Number.isFinite);
     const best=times.length?Math.min(...times):null;
     const avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null;
     summary.innerHTML=`<div class="stats">
@@ -5450,9 +5515,9 @@ async function loadTrainingCenter(){
     }).join(""):'<div class="empty">Dziennik jest pusty. Zapisz pierwsze ćwiczenie, aby rozpocząć historię.</div>';
     if(staff){
       const grouped=results.reduce((map,r)=>{const n=`${r.first_name||""} ${r.last_name||""}`.trim()||"Członek MDP";(map[n]??=[]).push(r);return map;},{});
-      resultsRoot.innerHTML=Object.entries(grouped).map(([name,list])=>`<div class="card" style="margin-bottom:8px"><b>${escapeHtml(name)}</b>${list.slice(0,3).map(r=>`<div class="calendar-event-row"><span>${escapeHtml(r.exercise)} <small class="muted">${escapeHtml(formatCreated(r.created_at))}</small></span><strong>${formatTiming(r.time_ms)}</strong></div>`).join("")}</div>`).join("")||'<div class="empty">Nie ma jeszcze pomiarów stoperem.</div>';
+      resultsRoot.innerHTML=Object.entries(grouped).map(([name,list])=>`<div class="card" style="margin-bottom:8px"><b>${escapeHtml(name)}</b>${list.slice(0,3).map(r=>`<div class="calendar-event-row"><span>${escapeHtml(r.exercise)} <small class="muted">${escapeHtml(formatCreated(r.created_at))}</small></span><strong>${formatTiming(timingFinalMs(r))}</strong></div>`).join("")}</div>`).join("")||'<div class="empty">Nie ma jeszcze pomiarów stoperem.</div>';
     }else{
-      resultsRoot.innerHTML=results.slice(0,5).map(r=>`<div class="card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escapeHtml(r.exercise)}</b><strong>${formatTiming(r.time_ms)}</strong></div><div class="muted">${escapeHtml(formatCreated(r.created_at))} · błędy: ${Number(r.errors)||0}</div>${Array.isArray(r.splits)&&r.splits.length?`<div class="muted">Międzyczasy: ${r.splits.length}</div>`:""}</div>`).join("")||'<div class="empty">Nie ma jeszcze zapisanych pomiarów.</div>';
+      resultsRoot.innerHTML=results.slice(0,5).map(r=>`<div class="card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escapeHtml(r.exercise)}</b><strong>${formatTiming(timingFinalMs(r))}</strong></div><div class="muted">${escapeHtml(formatCreated(r.created_at))} · błędy: ${Number(r.errors)||0}</div>${Array.isArray(r.splits)&&r.splits.length?`<div class="muted">Międzyczasy: ${r.splits.length}</div>`:""}</div>`).join("")||'<div class="empty">Nie ma jeszcze zapisanych pomiarów.</div>';
     }
   }catch(e){
     summary.innerHTML=`<div class="empty">${escapeHtml(e.message)}</div>`;
